@@ -1,0 +1,16 @@
+SceneLoom Studio | Windows x64
+
+Extract the entire archive to a writable local folder, then launch SceneLoom.exe.
+Keep the executable and all subfolders together. Microsoft Edge WebView2 is required.
+
+Use Open data to load a LAS/LAZ file, a Potree 2.0 folder, a Gaussian PLY or
+SSProj file, a local tileset.json, or a SceneLoom project. The first LAS/LAZ
+conversion requires free disk space for a second, indexed copy of the data.
+
+Save edits before closing a project. A project may reference external data:
+keep the original files and the project folder together when moving your work.
+Use Export to write a separate LAS, LAZ or CSV with your current point edits.
+Back up your projects and the data folder before upgrading to a fresh installation.
+
+Guide: https://github.com/yeyan00/SceneLoom-studio#readme
+Third-party notices: licenses/, runtime/, engine/ and algorithms/.

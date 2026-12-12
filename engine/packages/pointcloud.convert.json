@@ -1,0 +1,5 @@
+{
+  "id": "pointcloud.convert", "version": "2.1.5", "protocolVersion": 1,
+  "adapter": "potree-converter",
+  "entrypoints": { "win32-x64": "bin/PotreeConverter.exe" }
+}

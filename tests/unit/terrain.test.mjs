@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { csfParameters, csfDefaults, groundTargets } from '../../shared/terrain.mjs';
+import { lasLabelSet } from '../../shared/label-sets.mjs';
+import { evaluatePoint, validateOperation } from '../../shared/edits.mjs';
+import { edit } from '../../src/pointcloud/worker.js';
+import { interactionHistoryReducer } from '../../shared/interaction-history.mjs';
+
+test('CSF targets require explicit ground semantics, linear units and valid settings', () => {
+  assert.deepEqual(csfParameters(), csfDefaults);
+  assert.throws(() => csfParameters({ metersPerUnit: 0 }));
+  assert.throws(() => csfParameters({ rigidness: 4 }));
+  assert.throws(() => csfParameters({ resolution: 0 }));
+  assert.throws(() => csfParameters({ threshold: Infinity }));
+  assert.throws(() => csfParameters({ processing: 'whole' }));
+  assert.throws(() => csfParameters({ tileSize: 0 }));
+  assert.throws(() => csfParameters({ tileBuffer: Infinity }));
+  assert.throws(() => csfParameters({ maxTilePoints: 1e9 }));
+  const labels = { ...lasLabelSet(), id: 'custom' };
+  labels.classes = labels.classes.map(c => ({ ...c, semantic: 'none' }));
+  assert.throws(() => groundTargets(labels, 2));
+  labels.classes.find(c => c.id === 7).semantic = 'ground';
+  assert.deepEqual(groundTargets(labels, 7), { groundCategory: 7, nonGroundCategory: null });
+  assert.throws(() => groundTargets(labels, 7, 7));
+  assert.throws(() => groundTargets(labels, 7, 8));
+});
+test('point classification honors deletion/order and incremental undo/redo', () => {
+  const op = { id: 'csf', type: 'classifyPoints', payloadVersion: 1, category: 42, nonGroundCategory: null,
+    pointLabels: { assetId: '12345678-1234-1234-1234-123456789abc', sourceRevision: 'a'.repeat(64), manifestHash: 'b'.repeat(64), labelCount: 2 } };
+  validateOperation(op);
+  assert.throws(() => validateOperation({ ...op, category: 256 }));
+  assert.throws(() => validateOperation({ ...op, pointLabels: { ...op.pointLabels, labelCount: 3 } }));
+  const positions = new Float32Array([0,0,0, 0,0,0, 0,0,0]), categories = new Uint8Array([2,2,5]);
+  const assets = { pointLabels: { [op.pointLabels.assetId]: new Uint32Array([1,2,0]) } };
+  assert.throws(() => edit(positions, categories, [op]));
+  const initial = edit(positions, categories, [op], null, null, null, assets);
+  assert.deepEqual([...initial.effective], [42,2,5]);
+  const all = { kind: 'screen', matrix: [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1], polygon: [[-1,-1],[1,-1],[1,1],[-1,1]] };
+  const manual = { id: 'manual', type: 'classify', selection: all, invert: false, category: 6, hiddenClasses: [2,5] };
+  const incremental = edit(positions, categories, [manual], null, initial, null, assets);
+  const cold = edit(positions, categories, [op,manual], null, null, null, assets);
+  assert.deepEqual([...incremental.effective], [6,2,5]); assert.deepEqual(incremental, cold);
+  const binary = edit(positions, categories, [{ ...op, nonGroundCategory: 1 }], null, null, null, assets);
+  assert.deepEqual([...binary.effective], [42,1,5]);
+  const deleted = { id: 'delete', type: 'delete', selection: all, invert: false };
+  const identity = { index: 0, pointLabels: assets.pointLabels };
+  assert.deepEqual(evaluatePoint(0,0,0,2,[deleted,op],identity), { category: 2, deleted: true });
+  let state = interactionHistoryReducer({}, { type: 'reset', operations: [], cursor: 0 });
+  for (const command of [op,manual]) state = interactionHistoryReducer(state, { type: 'commit', command });
+  state = interactionHistoryReducer(state, { type: 'undo' });
+  assert.equal(evaluatePoint(0,0,0,2,state.operations.slice(0,state.cursor),identity).category,42);
+  state = interactionHistoryReducer(state, { type: 'undo' });
+  assert.equal(evaluatePoint(0,0,0,2,state.operations.slice(0,state.cursor),identity).category,2);
+  state = interactionHistoryReducer(state, { type: 'redo' });
+  assert.equal(state.cursor,1);
+});

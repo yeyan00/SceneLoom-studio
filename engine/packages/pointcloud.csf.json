@@ -1,0 +1,8 @@
+{
+  "id": "pointcloud.csf", "version": "1.0.0", "protocolVersion": 1,
+  "adapter": "protocol",
+  "entrypoints": {
+    "win32-x64": "bin/SceneLoom-PointCloud.exe", "linux-x64": "bin/SceneLoom-PointCloud",
+    "linux-arm64": "bin/SceneLoom-PointCloud", "darwin-x64": "bin/SceneLoom-PointCloud", "darwin-arm64": "bin/SceneLoom-PointCloud"
+  }
+}

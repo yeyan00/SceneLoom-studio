@@ -1,0 +1,4 @@
+{
+  "id":"pointcloud.raster","version":"1.0.0","protocolVersion":1,"adapter":"protocol",
+  "entrypoints":{"win32-x64":"bin/SceneLoom-Raster.exe","linux-x64":"bin/SceneLoom-Raster","linux-arm64":"bin/SceneLoom-Raster","darwin-x64":"bin/SceneLoom-Raster","darwin-arm64":"bin/SceneLoom-Raster"}
+}

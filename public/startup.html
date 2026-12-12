@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <title>SceneLoom Studio</title>
+  <style data-startup-style>
+    html,body{margin:0;min-height:100%;background:#17212d}
+    #startup-shell{position:fixed;inset:0;z-index:200000;display:grid;place-items:center;box-sizing:border-box;padding:32px;background:radial-gradient(ellipse at 50% 35%,#28394a,#17212d);color:#dce8f0;font:14px/1.7 "Segoe UI","Microsoft YaHei",sans-serif;transition:opacity .18s ease}
+    #startup-shell.is-leaving{opacity:0;pointer-events:none}
+    .startup-content{width:min(520px,100%);text-align:center}
+    .startup-logo{width:88px;height:88px;border:1px solid #47616c;border-radius:20px;object-fit:contain;background:#031025}
+    .startup-brand{margin:18px 0 10px;letter-spacing:.2em;font-size:12px;color:#9bbbc9}
+    .startup-title{margin:0 0 24px;font-size:clamp(21px,3vw,28px);font-weight:500;letter-spacing:.04em}
+    .startup-track{width:180px;height:3px;margin:0 auto 18px;overflow:hidden;background:#38505f;border-radius:3px}
+    .startup-track::after{content:"";display:block;width:40%;height:100%;background:#73c6bc;animation:startup-progress 1.5s ease-in-out infinite}
+    .startup-status{margin:0;color:#b7cdd8;min-height:24px}
+    .startup-detail{margin:12px 0 0;color:#8fa9b9;font-size:12px;overflow-wrap:anywhere}
+    .startup-retry{margin-top:18px;padding:7px 22px;border:1px solid #5c8f91;border-radius:6px;background:#287f78;color:white;font:inherit;cursor:pointer}
+    .startup-retry[hidden]{display:none}
+    #startup-shell[data-error] .startup-track::after{animation:none;background:#dfb078;width:100%}
+    @keyframes startup-progress{0%{transform:translateX(-110%)}100%{transform:translateX(350%)}}
+    @media(prefers-reduced-motion:reduce){#startup-shell{transition:none}.startup-track::after{animation:none;margin-left:30%}}
+  </style>
+</head>
+<body>
+  <div id="startup-shell" role="status" aria-live="polite" aria-busy="true">
+    <div class="startup-content">
+      <img class="startup-logo" src="/logo-256.png" width="88" height="88" alt="">
+      <div class="startup-brand">SceneLoom Studio</div>
+      <h1 class="startup-title">让空间数据，成为可探索的世界</h1>
+      <div class="startup-track" aria-hidden="true"></div>
+      <p class="startup-status">正在准备工作空间…</p>
+      <p class="startup-detail">本地处理 · 源数据保持不变</p>
+      <button class="startup-retry" type="button" hidden>重试</button>
+    </div>
+  </div>
+  <script data-startup-script>
+    (()=>{
+      const shell=document.getElementById('startup-shell');
+      let locale='zh-CN',done=false,timer;
+      try{locale=localStorage.getItem('sceneloom.locale')||locale;}catch{}
+      const english=()=>locale==='en';
+      const messages={service:['正在启动本地服务…','Starting the local service…'],verify:['正在检查程序文件…','Checking application files…'],workspace:['正在准备工作空间…','Preparing your workspace…'],slow:['启动耗时较长，仍在准备中…','Startup is taking longer than usual…'],error:['启动未完成，请重试','Startup could not complete. Please retry.']};
+      const retry=shell.querySelector('button');
+      function update(phase,detail){
+        if(done)return;
+        const failed=phase==='error';
+        if(failed)clearTimeout(timer);
+        shell.toggleAttribute('data-error',failed);
+        shell.setAttribute('aria-busy',String(!failed));
+        shell.querySelector('.startup-title').textContent=english()?'Turn spatial data into an explorable world':'让空间数据，成为可探索的世界';
+        shell.querySelector('.startup-status').textContent=(messages[phase]||messages.workspace)[english()?1:0];
+        shell.querySelector('.startup-detail').textContent=detail||(english()?'Local processing · Source data stays unchanged':'本地处理 · 源数据保持不变');
+        retry.textContent=english()?'Retry':'重试';retry.hidden=!failed;
+      }
+      window.__sceneloomStartup={
+        update,
+        finish(){if(done)return;done=true;clearTimeout(timer);shell.setAttribute('aria-busy','false');shell.classList.add('is-leaving');setTimeout(()=>shell.remove(),200);},
+      };
+      retry.addEventListener('click',()=>location.reload());
+      update('workspace');
+      timer=setTimeout(()=>update('slow'),12000);
+      addEventListener('error',event=>{if(event.target?.tagName==='SCRIPT')update('error');},true);
+      addEventListener('unhandledrejection',()=>{if(!done)update('error');});
+    })();
+  </script>
+</body>
+</html>

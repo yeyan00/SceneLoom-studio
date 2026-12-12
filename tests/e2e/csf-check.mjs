@@ -1,0 +1,40 @@
+import path from 'node:path';
+import { writeFile } from 'node:fs/promises';
+import { startTestServer } from '../helpers/server.mjs';
+import { createBrowser } from '../helpers/browser.mjs';
+import { createForestFixture } from '../fixtures/generate.mjs';
+const service = await startTestServer();
+let browser;
+try {
+  const source = await createForestFixture(path.join(service.home, 'forest'));
+  browser = createBrowser('csf'); browser.open(service.url);
+  const report = browser.run(`async page => {
+    const check=(ok,msg)=>{if(!ok)throw Error(msg)}, button=name=>page.getByRole('button',{name,exact:true}).first();
+    const toolbox=async()=>{await button('视图').click();await button('工具箱面板').click();};
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));await page.setViewportSize({width:1600,height:1000});
+    await page.evaluate(()=>localStorage.setItem('sceneloom.locale','zh-CN'));await page.reload();
+    const settle=()=>page.waitForFunction(()=>{const d=JSON.parse(document.querySelector('canvas[data-diagnostics]')?.dataset.diagnostics||'{}');return d.settled&&d.loading===0&&d.visiblePoints>0;});
+    await button('打开数据').click();await page.getByLabel('数据路径').fill(${JSON.stringify(source)});await page.getByRole('dialog').getByRole('button',{name:'打开',exact:true}).click();await settle();
+    await button('提取地面点（CSF）').click();check(await page.getByLabel('地面目标类别').inputValue()==='2','unique ground not selected');
+    await page.getByLabel('布料分辨率（m）',{exact:true}).fill('1');await page.getByRole('checkbox',{name:'坡面后处理',exact:true}).check();
+    await page.getByLabel('计算方式',{exact:true}).selectOption('tiled');await page.getByLabel('分块边长（m）',{exact:true}).fill('16');await page.getByLabel('分块缓冲（m）',{exact:true}).fill('8');
+    await button('计算地面分类').click();await button('应用地面分类').waitFor();check(await page.getByTestId('operation-count').textContent()==='0','preview committed edits');
+    check(await page.getByText(/已完成 \\d+ 个分块/).isVisible(),'tile summary missing');
+    await page.getByLabel('分类阈值（m）',{exact:true}).fill('1');check(await button('应用地面分类').isDisabled(),'stale preview applied');await page.getByLabel('分类阈值（m）',{exact:true}).fill('0.5');
+    await page.screenshot({path:${JSON.stringify(path.join(browser.artifacts, 'csf-preview.png'))}});
+    await button('应用地面分类').click();await page.waitForFunction(()=>document.querySelector('[data-testid="operation-count"]').textContent==='1');await settle();check(await page.getByTestId('operation-count').textContent()==='1','CSF not atomic');
+    await button('撤销').click();await settle();check(await page.getByTestId('operation-count').textContent()==='0','CSF undo failed');await button('重做').click();await settle();
+    await page.keyboard.press('r');const b=await page.getByTestId('view-main').boundingBox();await page.mouse.move(b.x+b.width*.3,b.y+b.height*.3);await page.mouse.down();await page.mouse.move(b.x+b.width*.7,b.y+b.height*.7,{steps:6});await page.mouse.up();
+    await page.locator('.ribbon').getByRole('button',{name:'应用分类',exact:true}).click();await settle();check(await page.getByTestId('operation-count').textContent()==='2','manual classification after CSF failed');
+    await button('撤销').click();await settle();check(await page.getByTestId('operation-count').textContent()==='1','manual undo removed CSF');await button('重做').click();await settle();
+    await page.locator('.ribbon').getByRole('button',{name:'保存工程',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-testid="save-state"]').textContent==='已保存');
+    await page.reload();await button('打开数据').click();await page.getByLabel('数据路径').fill(${JSON.stringify(source)});await page.getByRole('dialog').getByRole('button',{name:'打开',exact:true}).click();await settle();check(await page.getByTestId('operation-count').textContent()==='2','CSF save/reopen failed');
+    await toolbox();await page.getByLabel('搜索工具…').fill('LAS / LAZ');await page.getByRole('treeitem').filter({hasText:'Potree → LAS / LAZ'}).click();await button('使用当前点云（包含未保存的有效编辑）').click();check(await page.getByLabel('输出 LAS / LAZ 路径').isVisible(),'export toolbox route failed');await button('关闭对话框').click();
+    await page.getByRole('tab',{name:'工具箱',exact:true}).click();await page.getByLabel('搜索工具…').fill('CSF');await page.getByRole('treeitem').filter({hasText:'CSF 地面点提取'}).click();await page.getByLabel('Potree 或点云工程路径').fill(${JSON.stringify(source)});await button('打开并配置工具').click();await page.getByLabel('地面目标类别').waitFor();
+    await page.locator('.language-picker select').selectOption('en');check(await button('Compute ground classification').isVisible(),'CSF English missing');
+    await page.setViewportSize({width:390,height:844});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'CSF mobile overflow');
+    await page.screenshot({path:${JSON.stringify(path.join(browser.artifacts, 'csf-mobile.png'))}});
+    check(!errors.length,errors.join(';'));return {passed:true,checks:['CSF ribbon','preview','stale configuration','atomic apply','undo/redo','manual correction','save/reopen','export toolbox','external saved input','English/mobile'],errors};
+  }`);
+  await writeFile(path.join(browser.artifacts, 'csf-report.txt'), report);
+} finally { try { browser?.close(); } finally { await service.close(); } }

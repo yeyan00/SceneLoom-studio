@@ -1,0 +1,17 @@
+{
+  "repository": "https://github.com/jianboqi/CSF",
+  "commit": "d5952dade8011136a40544d78d970c8c959a10ba",
+  "files": {
+    "src/Cloth.cpp": "c2887e2ee0267f7ac186ef68bec7be3d82773f45ea356dc30c400633bce0a9b1",
+    "src/Cloth.h": "da196b6368cd63c7512275d8ab01c0a407a6c3ea8fe26126a21a49b98c011fac",
+    "src/Particle.cpp": "186fe0db441c012796daceeb9e5ada7e0f10547f9924466eb74d8e5edc0d0c5d",
+    "src/Particle.h": "01dbad924bc35b55735866ca6372d5c98558a6610f6963e4d713564948510cf0",
+    "src/Vec3.h": "9798e5fb56eeea9013b8ff1f21db075e57b022a0bc79533acdca5772aac68eb3",
+    "src/Rasterization.cpp": "7c086b34eae9ee1fc6f09bb2bb659fbb56deca153b13f85518fa670b69571505",
+    "src/Rasterization.h": "54578c5a029cef659716034482f7477e9ab4edf92787295d40295021a3941f21",
+    "src/c2cdist.cpp": "fa957864bf98534cd69fc3a83512d1f15fa4292af9551afbc29b472ce2b64483",
+    "src/c2cdist.h": "e29ed4ed41b1ab34481fc60a093ab95fb48f138a550b80c67468e471a23de7b7",
+    "src/point_cloud.h": "e340516ca31aba819e68db6323fe14cb09b5fd3da1f5f745b531f82a88efba45",
+    "LICENSE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+  }
+}

@@ -1,0 +1,21 @@
+SceneLoom uses the independent Apache-2.0 CSF upstream:
+https://github.com/jianboqi/CSF
+Commit: d5952dade8011136a40544d78d970c8c959a10ba
+Copyright 2017 State Key Laboratory of Remote Sensing Science,
+Institute of Remote Sensing Science and Engineering, Beijing Normal University.
+Licensed under the Apache License, Version 2.0. See CSF-APACHE-2.0.txt.
+Unless required by applicable law or agreed to in writing, software is
+distributed on an AS IS BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
+
+Please cite:
+Zhang W, Qi J, Wan P, Wang H, Xie D, Wang X, Yan G.
+An Easy-to-Use Airborne LiDAR Data Filtering Method Based on Cloth Simulation.
+Remote Sensing. 2016; 8(6):501.
+
+Upstream Cloth.cpp, Particle.cpp and c2cdist.cpp are compiled unmodified.
+Cloth.h acknowledges Jesper Mosegaard's cloth simulation tutorial.
+SceneLoom adapter engine/src/csf.cpp (2026-11-04) adds bounded source scanning,
+coordinate translation/linear units, bounded directional raster filling,
+cancellation/progress and per-source-node classifications. OpenMP is disabled
+for deterministic constraint traversal. The former CloudCompare qCSF-derived
+implementation has been replaced, not relicensed. Results can differ from it.

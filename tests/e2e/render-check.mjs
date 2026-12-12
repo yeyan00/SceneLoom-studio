@@ -1,0 +1,66 @@
+import path from "node:path";
+import { startTestServer } from "../helpers/server.mjs";
+import { createBrowser } from "../helpers/browser.mjs";
+import { createRenderFixture } from "../fixtures/render.mjs";
+import { createForestFixture } from "../fixtures/generate.mjs";
+const service = await startTestServer();
+let browser;
+try {
+  const source = await createRenderFixture(path.join(service.home, "render"));
+  const missing = await createForestFixture(path.join(service.home, "no-scalars"));
+  browser = createBrowser("render"); browser.open(service.url);
+  browser.run(`async page => {
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));page.on('console',m=>{if(m.type()==='error')errors.push(m.text());});page.on('dialog',d=>d.accept());
+    const check=(v,m)=>{if(!v)throw new Error(m)}, button=n=>page.getByRole('button',{name:n,exact:true});
+    await page.setViewportSize({width:1440,height:1000});await page.locator('.language-picker select').selectOption('zh-CN');
+    const open=async source=>{await page.locator('.quick button').first().click();await page.getByLabel('数据路径',{exact:true}).fill(source);await page.getByRole('dialog').getByRole('button',{name:'打开',exact:true}).click();await page.getByRole('dialog').waitFor({state:'hidden'});};
+    const diagnostics=()=>page.evaluate(()=>JSON.parse(document.querySelector('canvas[data-diagnostics]')?.dataset.diagnostics||'{}'));
+    const settle=async n=>{await page.waitForFunction(n=>{const d=JSON.parse(document.querySelector('canvas[data-diagnostics]')?.dataset.diagnostics||'{}');return d.settled&&d.loading===0&&d.visiblePoints===n},n);};
+    await open(${JSON.stringify(source)});await settle(6400);await button('点云渲染').click();await button('渲染设置').click();
+    check(await page.getByLabel('点大小',{exact:true}).inputValue()==='3','Default point size is not 3');
+    check(await page.getByLabel('渲染色带',{exact:true}).inputValue()==='turbo','Default elevation ramp is not Turbo');
+    const checkSettingsButton=async()=>{await page.locator('.ribbon').getByRole('button',{name:'渲染设置',exact:true}).evaluate(el=>{el.scrollIntoView({block:'nearest',inline:'nearest'});});const visible=await page.locator('.ribbon').getByRole('button',{name:'渲染设置',exact:true}).evaluate(el=>{const r=el.getBoundingClientRect(),bar=el.closest('.ribbon').getBoundingClientRect();return r.top>=bar.top&&r.bottom<=bar.bottom&&[.15,.5,.85].every(f=>el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height*f)));});check(visible,'Render settings button is clipped or covered');};
+    await checkSettingsButton();
+    for(const width of [1024,390]){await page.setViewportSize({width,height:844});await checkSettingsButton();}
+    await page.setViewportSize({width:1440,height:1000});
+    await page.getByLabel('EDL 深度增强',{exact:true}).uncheck();
+    const canvas=page.locator('canvas[data-diagnostics]');
+    await page.getByLabel('渲染属性',{exact:true}).selectOption('intensity');await page.waitForTimeout(250);const gray=await canvas.screenshot();
+    const before=await diagnostics();await page.getByLabel('渲染色带',{exact:true}).selectOption('turbo');
+    await page.getByLabel('着色最小值',{exact:true}).fill('10000');await page.getByLabel('着色最小值',{exact:true}).blur();
+    await page.getByLabel('着色最大值',{exact:true}).fill('50000');await page.getByLabel('着色最大值',{exact:true}).blur();
+    await page.getByLabel('着色最小值',{exact:true}).fill('60000');await page.getByLabel('着色最小值',{exact:true}).blur();
+    check(await page.getByLabel('着色最小值',{exact:true}).inputValue()==='10000','Invalid minimum was applied');check(await page.getByLabel('着色最大值',{exact:true}).inputValue()==='50000','Invalid minimum moved maximum');
+    await page.getByRole('alert').filter({hasText:'最小值不能大于最大值'}).waitFor();
+    await page.getByLabel('着色最小值',{exact:true}).fill('10000');await page.getByLabel('着色最小值',{exact:true}).blur();
+    const legendRamp=page.getByTestId('render-legend').locator('.render-ramp'), rampBefore=await legendRamp.getAttribute('style');
+    await page.getByLabel('Gamma',{exact:true}).evaluate(el=>{const set=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;set.call(el,'1.75');el.dispatchEvent(new Event('input',{bubbles:true}));});await page.getByText('反转色带',{exact:true}).first().click();await page.waitForTimeout(300);
+    const colored=await canvas.screenshot();check(!gray.equals(colored),'Color ramp produced no visible change');
+    check(await legendRamp.getAttribute('style')!==rampBefore,'Legend ignored gamma/reversal');
+    check(await legendRamp.getAttribute('style')===await page.locator('.render-panel .render-ramp').getAttribute('style'),'Legend and preview disagree');
+    const after=await diagnostics();check(before.epoch===after.epoch,'Color adjustment replayed edit history');check(after.visiblePoints===6400,'Color range hid points');
+    await page.getByLabel('显示类别 5',{exact:true}).uncheck();await settle(3200);
+    check(await page.getByTestId('render-legend').getByText('类别过滤已开启',{exact:false}).count()===1,'Missing filter summary');
+    await page.getByLabel('渲染属性',{exact:true}).selectOption('time');await page.waitForTimeout(200);check((await page.getByLabel('着色最小值',{exact:true}).inputValue())==='1000000000','GPS range lost original epoch');
+    await page.getByLabel('渲染属性',{exact:true}).selectOption('height');check(await page.getByLabel('着色最小值',{exact:true}).inputValue()==='105','Elevation did not show source Z');
+    await page.getByLabel('渲染属性',{exact:true}).selectOption('rgb');await page.getByLabel('渲染属性',{exact:true}).selectOption('classification');await settle(3200);
+    await page.getByTestId('render-legend').getByText(/其余 \\d+ 类/).waitFor();
+    // Delete the visible class across the full screen. Hidden class 5 must survive.
+    await button('点云编辑').click();await page.keyboard.press('r');
+    const box=await page.getByTestId('view-main').boundingBox();await page.mouse.move(box.x+2,box.y+2);await page.mouse.down();await page.mouse.move(box.x+box.width-2,box.y+box.height-2,{steps:8});await page.mouse.up();
+    await button('删除选区').click();await settle(0);
+    await button('清除类别过滤').click();await settle(3200);await button('撤销').click();await settle(6400);await button('重做').click();await settle(3200);await button('撤销').click();await settle(6400);
+    await page.getByLabel('渲染属性',{exact:true}).selectOption('intensity');
+    check(await page.getByLabel('着色最小值',{exact:true}).inputValue()==='10000','Attribute mapping not retained');check(await page.getByLabel('渲染色带',{exact:true}).inputValue()==='turbo','Ramp not retained');
+    await page.getByLabel('显示类别 5',{exact:true}).uncheck();await settle(3200);
+    await page.keyboard.press('Control+s');await page.waitForFunction(()=>document.querySelector('[data-testid="save-state"]').textContent==='已保存');
+    await page.screenshot({path:${JSON.stringify(path.join(browser.artifacts, "render-desktop.png"))}});
+    await page.reload();await open(${JSON.stringify(source)});await settle(3200);await button('点云渲染').click();await button('渲染设置').click();
+    check(await page.getByLabel('渲染属性',{exact:true}).inputValue()==='intensity','Mode not saved');check(await page.getByLabel('Gamma',{exact:true}).inputValue()==='1.75','Gamma not saved');check(!await page.getByLabel('显示类别 5',{exact:true}).isChecked(),'Visibility not saved');check(!await page.getByLabel('EDL 深度增强',{exact:true}).isChecked(),'EDL not saved');
+    await page.locator('.language-picker select').selectOption('en');check(await page.getByLabel('Color attribute',{exact:true}).isVisible(),'English render UI missing');await page.setViewportSize({width:390,height:844});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Mobile overflow');
+    await page.screenshot({path:${JSON.stringify(path.join(browser.artifacts, "render-mobile.png"))}});
+    await page.setViewportSize({width:1440,height:1000});await page.locator('.language-picker select').selectOption('zh-CN');await open(${JSON.stringify(missing)});await button('点云渲染').click();await button('渲染设置').click();
+    await settle(1087);check(await page.getByLabel('渲染属性',{exact:true}).locator('option[value="time"]').evaluate(el=>el.disabled),'Missing GPS time enabled');check(await page.getByLabel('渲染属性',{exact:true}).locator('option[value="intensity"]').evaluate(el=>el.disabled),'Missing intensity enabled');
+    check(errors.length===0,errors.join(';'));return {passed:true,checks:['GPU ramp/range/gamma','no edit replay on color change','class filtering across modes','filtered delete/undo/redo','absolute elevation','GPS precision/range','save/reopen','missing attributes','English/mobile'],errors};
+  }`);
+} finally { try { browser?.close(); } finally { await service.close(); } }

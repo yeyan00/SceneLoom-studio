@@ -1,0 +1,65 @@
+import path from 'node:path';
+import {writeFile,readFile} from 'node:fs/promises';
+import {startTestServer} from '../helpers/server.mjs';
+import {createBrowser} from '../helpers/browser.mjs';
+import {createPotreeFixture} from '../fixtures/generate.mjs';
+const service=await startTestServer();let browser;
+try{
+  service.fixture=await createPotreeFixture(path.join(service.home,'cloud'));
+  browser=createBrowser('sections');browser.open(service.url);
+  const report=browser.run(`async page=>{
+    const check=(ok,msg)=>{if(!ok)throw Error(msg)},button=name=>page.getByRole('button',{name,exact:true}).first();
+    const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    await page.setViewportSize({width:1600,height:1000});await page.evaluate(()=>localStorage.setItem('sceneloom.locale','zh-CN'));await page.reload();
+    await button('打开数据').click();await page.getByLabel('数据路径').fill(${JSON.stringify(service.fixture)});await page.getByRole('dialog').getByRole('button',{name:'打开',exact:true}).click();
+    let stage='open';const settle=async()=>{try{await page.waitForFunction(()=>{const d=JSON.parse(document.querySelector('canvas[data-diagnostics]')?.dataset.diagnostics||'{}');return d.settled&&!d.loading&&d.visiblePoints>0;});}catch(e){throw Error(stage+': '+await page.locator('body').innerText()+'; '+errors.join(';'));}};await settle();
+    check(await page.getByLabel('范围工具',{exact:true}).inputValue()==='section','default range tool is not section');await page.keyboard.press('c');
+    let box=await page.getByTestId('view-main').boundingBox();
+    await page.mouse.click(box.x+box.width*.2,box.y+box.height*.5);await page.mouse.click(box.x+box.width*.8,box.y+box.height*.5);
+    check(!await page.getByTestId('view-section').isVisible(),'section committed before third click');await page.getByText('点击剖面边缘，确定带宽并完成',{exact:true}).first().waitFor();
+    await page.mouse.click(box.x+box.width*.5,box.y+box.height*.53);stage='fixed';await settle();
+    for(const id of ['main','top','section','side'])check(await page.getByTestId('view-'+id).isVisible(),id+' hidden');check(JSON.parse(await page.locator('canvas[data-diagnostics]').getAttribute('data-diagnostics')).views===4,'four views not rendered');
+    check(await button('固定剖面').count()===0&&await button('移动剖面').count()===0,'follow controls retained');
+    const widthBefore=await page.getByLabel('剖面带宽（绘制像素）').inputValue();box=await page.getByTestId('view-main').boundingBox();await page.mouse.move(box.x+box.width*.3,box.y+box.height*.3);await page.mouse.move(box.x+box.width*.7,box.y+box.height*.7);check(await page.getByLabel('剖面带宽（绘制像素）').inputValue()===widthBefore,'completed band followed mouse');
+    await button('单视图').click();check(!await page.getByTestId('view-top').isVisible(),'single view failed');await button('四视图').click();check(await page.getByTestId('view-side').isVisible(),'quad restore failed');
+    await button('重画剖线').click();box=await page.getByTestId('view-main').boundingBox();await page.mouse.click(box.x+box.width*.2,box.y+box.height*.5);await page.mouse.click(box.x+box.width*.8,box.y+box.height*.5);await page.mouse.click(box.x+box.width*.5,box.y+box.height*.53);await settle();
+    await page.keyboard.press('r');await page.getByLabel('选区组合',{exact:true}).selectOption('replace');
+    for(const id of ['top','side']){box=await page.getByTestId('view-'+id).boundingBox();await page.mouse.move(box.x+box.width*.08,box.y+box.height*.2);await page.mouse.down();await page.mouse.move(box.x+box.width*.92,box.y+box.height*.85,{steps:5});await page.mouse.up();await page.waitForFunction(()=>JSON.parse(document.querySelector('canvas[data-diagnostics]').dataset.diagnostics).selectedPoints>0);await button('清除选区').click();}
+    await page.getByLabel('剖面坐标刻度').waitFor();check((await page.locator('.section-axis-x span').count())===5,'section axis ticks missing');
+    await page.getByText('剖面步进与保存',{exact:true}).click();await page.getByLabel('剖面步长（s/t 单位）').fill('0.25');
+    const position=await page.locator('.section-controls p').first().textContent();await button('下一片').click();check(await page.locator('.section-controls p').first().textContent()!==position,'step did not move');await button('上一片').click();check(await page.locator('.section-controls p').first().textContent()===position,'step did not reverse');
+    await page.getByLabel('剖面名称',{exact:true}).fill('剖面 A');await button('保存命名剖面').click();await button('下一片').click();await button('恢复剖面').click();check(await page.locator('.section-controls p').first().textContent()===position,'preset did not restore');await page.getByText('剖面步进与保存',{exact:true}).click();
+    await page.keyboard.press('r');box=await page.getByTestId('view-section').boundingBox();
+    await page.mouse.move(box.x+box.width*.05,box.y+box.height*.15);await page.mouse.down();await page.mouse.move(box.x+box.width*.95,box.y+box.height*.9,{steps:5});await page.mouse.up();
+    stage='selected';await settle();
+    try{await page.waitForFunction(()=>JSON.parse(document.querySelector('canvas[data-diagnostics]').dataset.diagnostics).selectedPoints>0,{},{timeout:10000});}catch{await page.screenshot({path:${JSON.stringify(path.join(browser.artifacts,'section-failure.png'))}});throw Error('no section selection: '+await page.locator('canvas[data-diagnostics]').getAttribute('data-diagnostics')+'; '+errors.join(';'));}
+    await page.locator('.ribbon').getByRole('button',{name:'应用分类',exact:true}).click();await settle();
+    check(await page.getByTestId('operation-count').textContent()==='1','section edit not atomic');
+    await button('撤销').click();await settle();check(await page.getByTestId('operation-count').textContent()==='0','section undo failed');
+    await button('重做').click();await settle();
+    await page.keyboard.press('b');box=await page.getByTestId('view-section').boundingBox();
+    await page.mouse.move(box.x+box.width*.1,box.y+box.height*.5);await page.mouse.down();await page.mouse.move(box.x+box.width*.9,box.y+box.height*.5,{steps:12});await page.mouse.up();
+    await page.waitForFunction(()=>JSON.parse(document.querySelector('canvas[data-diagnostics]').dataset.diagnostics).selectedPoints>0);
+    await page.locator('.ribbon').getByRole('button',{name:'应用分类',exact:true}).click();
+    check(await page.getByTestId('operation-count').textContent()==='2','2D brush edit missing');await settle();
+    await button('属性选择').click();await page.getByLabel('属性字段 1',{exact:true}).selectOption({label:'classification (uint8)'});
+    await page.getByLabel('比较方式 1',{exact:true}).selectOption('ge');await page.getByLabel('条件值 1',{exact:true}).fill('0');await button('生成选区').click();
+    await page.waitForFunction(()=>JSON.parse(document.querySelector('canvas[data-diagnostics]').dataset.diagnostics).selectedPoints>0);
+    await page.locator('.ribbon').getByRole('button',{name:'保存工程',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-testid="save-state"]').textContent==='已保存');
+    const readSaved=async()=>{const result=await(await page.request.post(${JSON.stringify(service.url+'/api/open')},{data:{path:${JSON.stringify(service.fixture)}}})).json();return result.dataset.session.workspace.section;};const frozen=await readSaved();box=await page.getByTestId('view-main').boundingBox();await page.mouse.move(box.x+box.width*.1,box.y+box.height*.2);await page.mouse.move(box.x+box.width*.9,box.y+box.height*.8);await page.locator('.ribbon').getByRole('button',{name:'保存工程',exact:true}).click();await page.waitForFunction(()=>document.querySelector('[data-testid="save-state"]').textContent==='已保存');check(JSON.stringify(await readSaved())===JSON.stringify(frozen),'mouse movement changed completed section');
+    await page.screenshot({path:${JSON.stringify(path.join(browser.artifacts,'section-edit.png'))}});
+    await page.reload();await button('打开数据').click();await page.getByLabel('数据路径').fill(${JSON.stringify(service.fixture)});await page.getByRole('dialog').getByRole('button',{name:'打开',exact:true}).click();await settle();
+    check(await page.getByTestId('view-section').isVisible(),'section not restored');check(await page.getByTestId('operation-count').textContent()==='2','edit not restored');
+    await page.getByText('剖面步进与保存',{exact:true}).click();await page.getByLabel('命名剖面',{exact:true}).selectOption({label:'剖面 A'});check(await page.getByLabel('剖面步长（s/t 单位）').inputValue()==='0.25','step not persisted');await button('清除剖面').click();await button('恢复剖面').click();await page.getByTestId('view-section').waitFor({state:'visible'});await page.getByText('剖面步进与保存',{exact:true}).click();
+    await button('属性选择').click();await page.getByLabel('属性字段 1',{exact:true}).selectOption({label:'classification (uint8)'});await page.getByLabel('比较方式 1',{exact:true}).selectOption('ge');await page.getByLabel('条件值 1',{exact:true}).fill('0');await button('生成选区').click();
+    await button('工程').click();await button('导出编辑点云').click();
+    const dialog=page.getByRole('dialog');check(await dialog.getByLabel('导出范围').inputValue()==='section','export did not default to section');
+    await dialog.getByLabel('导出范围').selectOption('selection');await dialog.getByLabel('输出 LAS / LAZ 路径').fill(${JSON.stringify(path.join(service.home,'section.csv'))});
+    await dialog.getByRole('button',{name:'开始导出',exact:true}).click();
+    let exportJob;for(let i=0;i<200;i++){const {jobs}=await(await page.request.get(${JSON.stringify(service.url+'/api/jobs')})).json();exportJob=jobs.find(j=>j.toolId==='builtin.export');if(exportJob?.status==='failed')throw Error(exportJob.error);if(exportJob?.status==='succeeded')break;await page.waitForTimeout(100);}check(exportJob?.status==='succeeded','export did not finish: '+JSON.stringify(exportJob));
+    await page.locator('.language-picker select').selectOption('en');await button('Clear section').waitFor();await page.getByText('Section stepping and presets',{exact:true}).click();await page.setViewportSize({width:390,height:900});check(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'section controls overflow');
+    check(!errors.length,errors.join(';'));return {passed:true,errors,checks:['three-click centerline and width','automatic freeze and redraw','main plus three auxiliary views','2D rectangle and brush','atomic undo/redo','attribute selection','step forward/back','named section restore and persistence','coordinate ticks','save/reopen','selection CSV export','English mobile']};
+  }`);await writeFile(path.join(browser.artifacts,'sections-report.txt'),report);
+  const exported=JSON.parse(await readFile(path.join(service.home,'section.csv.sceneloom-export.json'),'utf8'));
+  if(!exported.points||!exported.query.rangeSelection||!exported.section)throw Error('Invalid section CSV report');
+}finally{try{browser?.close();}finally{await service.close();}}
