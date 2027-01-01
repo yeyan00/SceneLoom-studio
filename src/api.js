@@ -14,9 +14,11 @@ export async function api(url, data) {
   return result;
 }
 export function activity(message, level = "info", context = {}) {
+  // Drain even error responses: unread bodies can retain a Chromium data
+  // pipe per log entry for the lifetime of a busy editing session.
   return fetch("/api/logs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message, level, context }),
-  }).catch(() => {});
+  }).then(response => response.arrayBuffer()).catch(() => {});
 }

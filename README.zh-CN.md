@@ -6,10 +6,14 @@ SceneLoom Studio 是一款在本地运行的三维数据工作台，支持大规
 
 ![使用 RGB 着色查看合成点云](docs/images/02-synthetic-rgb.png)
 
+## v0.1.2 更新
+
+点云默认显示预算调整为 100 万点，可在 20 万至 300 万点之间选择七档。支持按名称搜索图层、仅显示目标类别，以及按落笔处可见点的深度限制画刷范围。完成选区后，焦点在视口时按 **Ctrl+Enter** 即可应用分类。详见[点云使用指南](docs/point-cloud.md)。本版沿用 v0.1.1 的工程格式。
+
 ## 启动便携版
 
-1. 在 [v0.1.1 发布页](https://github.com/yeyan00/SceneLoom-studio/releases/tag/v0.1.1) 下载 `SceneLoom-Studio-0.1.1-win-x64.zip` 及其 `.sha256` 校验文件。
-2. 在 PowerShell 中运行 `Get-FileHash .\SceneLoom-Studio-0.1.1-win-x64.zip -Algorithm SHA256`，与校验文件中的哈希值核对。将整个压缩包解压到可写目录，再运行 `SceneLoom.exe`。桌面版需要 Microsoft Edge WebView2。
+1. 在 [v0.1.2 发布页](https://github.com/yeyan00/SceneLoom-studio/releases/tag/v0.1.2) 下载 `SceneLoom-Studio-0.1.2-win-x64.zip` 及其 `.sha256` 校验文件。
+2. 在 PowerShell 中运行 `Get-FileHash .\SceneLoom-Studio-0.1.2-win-x64.zip -Algorithm SHA256`，与校验文件中的哈希值核对。将整个压缩包解压到可写目录，再运行 `SceneLoom.exe`。桌面版需要 Microsoft Edge WebView2。
 3. 点击 **打开数据**，选择 LAS/LAZ 文件或已有的 Potree 2.0 目录。首次转换 LAS/LAZ 会创建索引副本，请预留磁盘空间。界面支持简体中文和英文。
 
 ## 常用工作流程

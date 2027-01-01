@@ -1,4 +1,11 @@
 export default {
+  目标类别已隐藏:'Target class hidden', 仅显示目标类别:'Isolate target class', 未找到匹配的类别:'No matching classes',
+  搜索图层:'Search layers', 未找到匹配的图层:'No matching layers',
+  展开图例:'Expand legend', 收起图例:'Collapse legend',
+  穿透:'Through', 落笔限深:'Start point depth', 固定限深:'Fixed depth',
+  '左键涂刷 · +/- 调整大小 · 空格导航 · Esc 取消':'Drag to paint · +/- Resize · Space Navigate · Esc Cancel',
+  以落笔点为深度中心: "Center depth on the first brush point",
+  "落笔处未拾取到点，请在可见点上落笔": "No point found. Start the stroke on a visible point.",
   "源点云发生变化，请重新打开": "Source data changed. Reopen the dataset.",
   "编辑或区域已改变，请重新计算": "Edits or region changed. Recompute the result.",
   "点属性": "Point properties",

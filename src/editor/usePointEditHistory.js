@@ -25,7 +25,7 @@ export function usePointEditHistory() {
     snapshot: () => ({
       operations: current.current.operations,
       cursor: current.current.cursor,
-      interaction: serializeInteraction(current.current),
+      interaction: current.current===state?interaction:serializeInteraction(current.current),
     }),
     eventLabel: (direction, t) => {
       const event = (direction === "undo" ? state.past : state.future).at(-1);

@@ -10,17 +10,17 @@ export function usePointRaster(host){
   const [job,setJob]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[capturedKey,setCapturedKey]=useState(''),[page,setPage]=useState(null),[tile,setTile]=useState(null),[directory,setDirectory]=useState('');
   const fields=host.dataset?queryFields(host.dataset.metadata):[],field=fields[fieldIndex]||fields[0];let plan=null;
   const parameters={field,resolution,products,memoryMiB,crs,...(custom?{bounds}:{} )};try{if(host.dataset)plan=rasterParameters(parameters,host.dataset.metadata);}catch{}
-  const input={sourceRevision:host.dataset?.revision,operations:host.operations.slice(0,host.cursor),query:{version:1,...activePointScope(host.workspace,scope==='all'),selection:scope==='selection'?host.selection:null,invert:scope==='selection'?host.invert:false,hiddenClasses:scope==='all'?[]:host.workspace.renderStyle?.hiddenClasses||[]},categories,parameters,sourceCrs:host.workspace.measurementCrs||host.dataset?.metadata?.crs||host.dataset?.metadata?.projection||''};
-  const key=JSON.stringify(input),stale=!!job?.result&&key!==capturedKey,epoch=useRef(0),active=useRef(null),latest=useRef(null);latest.current=input;
+  const input={sourceRevision:host.dataset?.revision,operations:host.operations,query:{version:1,...activePointScope(host.workspace,scope==='all'),selection:scope==='selection'?host.selection:null,invert:scope==='selection'?host.invert:false,hiddenClasses:scope==='all'?[]:host.workspace.renderStyle?.hiddenClasses||[]},categories,parameters,sourceCrs:host.workspace.measurementCrs||host.dataset?.metadata?.crs||host.dataset?.metadata?.projection||''};
+  const key=JSON.stringify({...input,operations:host.operationKey}),stale=!!job?.result&&key!==capturedKey,epoch=useRef(0),active=useRef(null),latest=useRef(null);latest.current={input,key};
   useEffect(()=>{setJob(null);setBusy(false);setPage(null);setTile(null);setError('');setCapturedKey('');const box=host.dataset?.metadata?.boundingBox;if(box)setBounds([box.min[0],box.min[1],box.max[0],box.max[1]]);return()=>{epoch.current++;if(active.current)api('/jobs/'+active.current+'/cancel',{}).catch(()=>{});};},[host.dataset?.id]);
   const calculate=async()=>{
-    host.runtime.current?.commitActiveBrush?.();const token=++epoch.current,value=structuredClone(latest.current),datasetId=host.dataset.id;setBusy(true);setError('');setPage(null);setTile(null);
+    host.runtime.current?.commitActiveBrush?.();const token=++epoch.current,value=structuredClone(latest.current.input),startKey=latest.current.key,datasetId=host.dataset.id;setBusy(true);setError('');setPage(null);setTile(null);
     try{let result=await api(`/datasets/${datasetId}/raster`,value);active.current=result.id;
       if(token!==epoch.current){await api('/jobs/'+result.id+'/cancel',{});return;}setJob(result);
       while(['running','cancelling'].includes(result.status)){await new Promise(resolve=>setTimeout(resolve,200));if(token!==epoch.current)return;result=await api('/jobs/'+result.id);if(token!==epoch.current)return;setJob(result);}
       if(result.status==='failed')throw Error(result.error);if(result.status!=='succeeded')return;
       const tiles=await api(`/datasets/${datasetId}/raster/${result.id}/tiles?offset=0`);if(token!==epoch.current)return;
-      setCapturedKey(JSON.stringify(value));setPage(tiles);setTile(tiles.rows[0]?.tile??null);
+      setCapturedKey(startKey);setPage(tiles);setTile(tiles.rows[0]?.tile??null);
     }catch(e){if(token===epoch.current)setError(e.message);}finally{if(token===epoch.current)setBusy(false);}
   };
   const loadPage=async offset=>{const token=epoch.current;try{const value=await api(`/datasets/${host.dataset.id}/raster/${job.id}/tiles?offset=${offset}`);if(token===epoch.current){setPage(value);setTile(value.rows[0]?.tile??null);}}catch(e){if(token===epoch.current)setError(e.message);}};

@@ -30,6 +30,11 @@ Selection::Selection(const J& j) {
   m=j.at("matrix").get<std::array<double,16>>();
   if(kind=="brush"){samples=j.at("samples").get<decltype(samples)>();vw=j.at("viewport").at(0);vh=j.at("viewport").at(1);}
   else polygon=j.at("polygon").get<decltype(polygon)>();
+  for(const auto& sample:samples){
+    double r=sample[2]+.001;
+    brushLeft=std::min(brushLeft,sample[0]-r);brushRight=std::max(brushRight,sample[0]+r);
+    brushTop=std::min(brushTop,sample[1]-r);brushBottom=std::max(brushBottom,sample[1]+r);
+  }
   if(j.contains("depth")&&!j.at("depth").is_null()){depth=true;near=j.at("depth").at(0);far=j.at("depth").at(1);}
 }
 bool Selection::within(double x,double y,double z)const {
@@ -76,6 +81,7 @@ int Selection::test(double x,double y,double z,const Reader& read)const {
   if(pz<near||pz>far)return false;
   if(kind=="brush"){
     px=(px+1)*vw/2;py=(1-py)*vh/2;
+    if(px<brushLeft||px>brushRight||py<brushTop||py>brushBottom)return false;
     for(size_t i=0;i<samples.size();i++){auto& u=samples[i?i-1:0];auto& v=samples[i];double dx=v[0]-u[0],dy=v[1]-u[1],dr=v[2]-u[2],qx=px-u[0],qy=py-u[1];double A=dx*dx+dy*dy-dr*dr,B=-2*(qx*dx+qy*dy+u[2]*dr),C=qx*qx+qy*qy-u[2]*u[2],t=A>0?std::clamp(-B/(2*A),0.,1.):0.;if(std::min({C,A+B+C,A*t*t+B*t+C})<=1e-7)return true;}return false;
   }
   return inside_polygon(px,py,polygon);
@@ -158,6 +164,45 @@ bool PointQuery::hit(const Cloud& cloud,const Point& pt)const {
   int value=selection->test(pt.local[0],pt.local[1],pt.local[2],read);
   return value<0?false:invert?value==0:value==1;
 }
+namespace {
+// Conservative tests only. Keep command order and always replay unknown,
+// inverted and attribute-dependent selections through the original evaluator.
+struct EditBounds {
+  V3 lo,hi;
+  bool overlaps(const Region& r)const {
+    if(!r.enabled)return true;
+    double a=std::abs(r.c),b=std::abs(r.s);
+    V3 extent{a*r.half[0]+b*r.half[1],b*r.half[0]+a*r.half[1],r.half[2]};
+    for(int i=0;i<3;++i){
+      double pad=1e-6+1e-12*(std::abs(r.center[i])+extent[i]);
+      if(lo[i]>r.center[i]+extent[i]+pad||hi[i]<r.center[i]-extent[i]-pad)return false;
+    }
+    return true;
+  }
+  bool possible(const Operation& op)const {
+    if(op.type=="classifyPoints")return true;
+    if(!op.legacy && !overlaps(op.scope) && op.selection)return false;
+    if(op.invert||!op.selection)return true;
+    auto& s=*op.selection;
+    if(s.kind=="region")return overlaps(s.region);
+    if(s.kind!="brush"||s.samples.empty())return true;
+    // With strictly positive homogeneous w the projected extrema occur at
+    // corners. Near the eye plane fall back to full evaluation.
+    double left=inf,right=-inf,top=inf,bottom=-inf;
+    auto& m=s.m;
+    for(int c=0;c<8;++c){
+      double x=c&1?hi[0]:lo[0],y=c&2?hi[1]:lo[1],z=c&4?hi[2]:lo[2];
+      double w=m[3]*x+m[7]*y+m[11]*z+m[15];
+      if(!(w>1e-8))return true;
+      double u=(1+(m[0]*x+m[4]*y+m[8]*z+m[12])/w)*s.vw/2;
+      double v=(1-(m[1]*x+m[5]*y+m[9]*z+m[13])/w)*s.vh/2;
+      if(!std::isfinite(u)||!std::isfinite(v))return true;
+      left=std::min(left,u);right=std::max(right,u);top=std::min(top,v);bottom=std::max(bottom,v);
+    }
+    return !(left>s.brushRight||right<s.brushLeft||top>s.brushBottom||bottom<s.brushTop);
+  }
+};
+}
 void Cloud::scan(const std::function<void(Point&)>& visit,const J& req,const Region& scope) {
   struct Box{V3 min,max;std::string key="r";};struct Chunk{uint64_t at,size;Box box;};
   std::ifstream hierarchy(folder/"hierarchy.bin",std::ios::binary),octree(folder/"octree.bin",std::ios::binary);
@@ -174,9 +219,20 @@ void Cloud::scan(const std::function<void(Point&)>& visit,const J& req,const Reg
       if(!intersects){accounted+=n;nodes++;progress("scan",count,meta.at("points"));continue;}
       size_t batch=std::max(1,4*1024*1024/stride);
       for(uint64_t first=0;first<n;first+=batch){check_cancel(req);size_t length=size_t(std::min<uint64_t>(batch,n-first));auto data=read(octree,at+first*stride,length*stride);
+        std::vector<Operation*> candidates;
+        if(ops.size()>=16){
+          // Use actual float coordinates, even when hierarchy bounds or
+          // source quantization disagree with the nominal octree extents.
+          EditBounds bounds{{inf,inf,inf},{-inf,-inf,-inf}};
+          for(size_t j=0;j<length;++j)for(int k=0;k<3;++k){
+            double v=float(le<int32_t>(data.data()+j*stride+pos+k*4)*scale[k]);
+            bounds.lo[k]=std::min(bounds.lo[k],v);bounds.hi[k]=std::max(bounds.hi[k],v);
+          }
+          for(auto& op:ops)if(bounds.possible(op))candidates.push_back(&op);
+        }else for(auto& op:ops)candidates.push_back(&op);
         for(size_t j=0;j<length;j++){Point pt;pt.nodeKey=box.key;pt.pointIndex=first+j;pt.nodeCount=n;pt.bytes=data.data()+j*stride;for(int k=0;k<3;k++){pt.xyz[k]=le<int32_t>(pt.bytes+pos+k*4)*scale[k];pt.local[k]=double(float(pt.xyz[k]));}if(!scope.hit(pt.local[0],pt.local[1],pt.local[2]))continue;pt.category=classification<0?0:pt.bytes[classification];
            auto x=pt.local[0],y=pt.local[1],z=pt.local[2];Selection::Reader reader=[&](const J& condition){return query_value(pt,condition);};
-            for(auto& op:ops){if(pt.deleted)break;if(op.type=="classifyPoints"){auto label=op.point_label(pt.nodeKey,pt.pointIndex,pt.nodeCount);if(label==1)pt.category=op.category;else if(label==2&&op.nonGroundCategory>=0)pt.category=op.nonGroundCategory;continue;}if(op.type=="classify"||op.type=="delete"){if(op.hit(x,y,z,pt.category,reader)){if(op.type=="delete")pt.deleted=true;else pt.category=op.category;}continue;}throw std::runtime_error("Unsupported point operation");
+            for(auto* candidate:candidates){auto& op=*candidate;if(pt.deleted)break;if(op.type=="classifyPoints"){auto label=op.point_label(pt.nodeKey,pt.pointIndex,pt.nodeCount);if(label==1)pt.category=op.category;else if(label==2&&op.nonGroundCategory>=0)pt.category=op.nonGroundCategory;continue;}if(op.type=="classify"||op.type=="delete"){if(op.hit(x,y,z,pt.category,reader)){if(op.type=="delete")pt.deleted=true;else pt.category=op.category;}continue;}throw std::runtime_error("Unsupported point operation");
           }visit(pt);
         }count+=length;accounted+=length;progress("scan",count,meta.at("points"));
       }nodes++;

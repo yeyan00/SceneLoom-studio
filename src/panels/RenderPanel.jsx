@@ -83,14 +83,17 @@ export function RenderPanel({ style, metadata, classes, onChange, t }) {
   </div>;
 }
 export function RenderLegend({ style, metadata, classes = [], onClearFilter, t }) {
+  const [collapsed, setCollapsed] = useState(false);
   const current = resolveRenderStyle(style, metadata), channel = current.channels[current.mode];
   const hidden = new Set(current.hiddenClasses);
   const visibleClasses = classes.filter((c) => !hidden.has(c.id));
-  return <div className="render-legend" data-testid="render-legend">
+  return <div className={`render-legend${collapsed&&current.legend&&!hidden.size?' compact':''}`} data-testid="render-legend">
     {current.legend && <>
-      <strong>{t(modeLabels[current.mode])}{current.mode === "time" ? ` · ${t("原始秒")}` : ""}</strong>
+      <button className="legend-toggle" aria-label={t(collapsed?'展开图例':'收起图例')} aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}><strong>{t(modeLabels[current.mode])}{current.mode === "time" ? ` · ${t("原始秒")}` : ""}</strong><span aria-hidden="true">{collapsed?'+':'−'}</span></button>
+      {!collapsed&&<>
       {channel && <><div className="render-ramp" style={{ background: rampGradient(channel) }} /><div className="render-legend-range">{mappedRange(current, metadata, current.mode).map((n, i) => <span key={i}>{n.toLocaleString(undefined, { maximumFractionDigits: 6 })}</span>)}</div><small>Gamma {channel.gamma.toFixed(2)}{channel.reverse ? ` · ${t("反转色带")}` : ""}</small></>}
       {current.mode === "classification" && <><div className="render-class-key">{visibleClasses.slice(0, 10).map((c) => <span key={c.id} title={c.name}><i style={{ background: c.color }} />{c.id} · {c.name}</span>)}</div>{visibleClasses.length > 10 && <small>{t("其余 {0} 类，请在渲染设置中查看", { 0: visibleClasses.length - 10 })}</small>}</>}
+      </>}
     </>}
     {hidden.size > 0 && <div className="render-filter-summary"><span>{t("类别过滤已开启")} · {256 - hidden.size}/256</span><small>{t("隐藏类别不参与拾取与编辑")}</small><button onClick={onClearFilter}>{t("清除类别过滤")}</button></div>}
   </div>;

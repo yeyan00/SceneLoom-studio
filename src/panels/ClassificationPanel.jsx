@@ -10,6 +10,8 @@ export function ClassificationPanel({
   onClose,
   labelSet,
   classes,
+  hiddenClasses,
+  onHiddenClasses,
   category,
   onCategory,
   query,
@@ -22,6 +24,9 @@ export function ClassificationPanel({
     y: 150,
   });
   const drag = useRef();
+  const hidden=new Set(hiddenClasses);
+  const target=classes.find(c=>c.id===category);
+  const matches=classes.filter(c=>matchesClass(c,query));
   const clamp = (p) => ({
     x: Math.max(
       8,
@@ -128,11 +133,13 @@ export function ClassificationPanel({
         onChange={(e) => onQuery(e.target.value)}
       />
       <div className="class-list">
-        {classes
-          .filter((c) => matchesClass(c, query))
-          .map((c) => (
+        {!matches.length&&<p role="status">{t('未找到匹配的类别')}</p>}
+        {matches.map(c=>(
+          <div key={c.id} className="class-option">
+            <input type="checkbox" checked={!hidden.has(c.id)} aria-label={`${t('显示类别')} ${c.id}`}
+              title={t('隐藏类别不参与拾取与编辑')}
+              onChange={e=>onHiddenClasses(e.target.checked?hiddenClasses.filter(id=>id!==c.id):[...hiddenClasses,c.id].sort((a,b)=>a-b))}/>
             <button
-              key={c.id}
               title={[c.name, ...(c.aliases || [])].join(" / ")}
               disabled={!!c.reserved}
               className={category === c.id ? "active" : ""}
@@ -148,10 +155,14 @@ export function ClassificationPanel({
               <small>{c.id}</small>
               {category === c.id && <Check size={13} />}
             </button>
+          </div>
           ))}
       </div>
-      <div className="panel-foot">
-        {t("矩形、多边形和画刷先组合选区，点击应用分类后写入类别。")}
+      <div className="class-target-summary" title={t('矩形、多边形和画刷先组合选区，点击应用分类后写入类别。')}>
+        <strong>{t('目标类别：{0}（{1}）',{0:target?.name||category,1:category})}</strong>
+        {hidden.has(category)&&<span>{t('目标类别已隐藏')}</span>}
+        <div><button onClick={()=>onHiddenClasses([])} disabled={!hidden.size}>{t('全部显示')}</button>
+        <button onClick={()=>onHiddenClasses(Array.from({length:256},(_,i)=>i).filter(id=>id!==category))}>{t('仅显示目标类别')}</button></div>
       </div>
     </section>
   );

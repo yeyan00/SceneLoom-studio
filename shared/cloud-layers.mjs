@@ -1,3 +1,6 @@
+export const DEFAULT_POINT_BUDGET=1_000_000;
+export const POINT_BUDGETS=[200000,600000,DEFAULT_POINT_BUDGET,1200000,2000000,2400000,3000000];
+
 // Positions and rules remain in each source's local frame. The active source
 // offset is the common scene origin; all reference layers carry this translation.
 export function cloudTranslation(metadata,sceneOrigin){

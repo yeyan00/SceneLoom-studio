@@ -89,6 +89,7 @@ export function PointCloudWorkspace({
     [combine, setCombine] = useState("union"),
     [regionStep, setRegionStep] = useState(0),
     [depth, setDepth] = useState(false),
+    [pickDepth, setPickDepth] = useState(false),
     [thickness, setThickness] = useState(10);
   const [sectionWidth,setSectionWidth]=useState(40);
   const section=workspace.section;
@@ -115,15 +116,17 @@ export function PointCloudWorkspace({
     selection,
     combine,
     invert,
-    depthSelection: () =>
-      depth
-        ? screenLeaf("main", [
-            [-1, -1],
-            [1, -1],
-            [1, 1],
-            [-1, 1],
-          ])
-        : null,
+    depthSelection: ([x,y], [width,height]) => {
+      if(!depth || section)return null;
+      let distance;
+      if(pickDepth){
+        const point=runtime.current.pickMeasurement([2*x/width-1,1-2*y/height],'main',Math.min(12,brush.radius));
+        if(!point)throw Error(t('落笔处未拾取到点，请在可见点上落笔'));
+        const camera=runtime.current.views.find(v=>v.id==='main').camera;
+        distance=-new THREE.Vector3(...point).applyMatrix4(camera.matrixWorldInverse).z;
+      }
+      return screenLeaf('main',[[-1,-1],[1,-1],[1,1],[-1,1]],distance);
+    },
     onStart: () => {
       onBrushStart();
     },
@@ -148,6 +151,8 @@ export function PointCloudWorkspace({
     active,
     measuring,
     selection,
+    applySelection: onApplyClassification,
+    drawing: brush.drawing,
     startRange,
     finishPolygon: () => {
       if (
@@ -262,13 +267,11 @@ export function PointCloudWorkspace({
     );
   }, [selection, invert, region, tool]);
   useEffect(() => {
-    if (!gesture.current)
-      setOutline(
-        selectionOutlines.current.get(selection) || {
-          view: "main",
-          points: [],
-        },
-      );
+    if (!gesture.current){
+      const next=selectionOutlines.current.get(selection);
+      if(next)setOutline(next);
+      else if(outline.points.length)setOutline({view:'main',points:[]});
+    }
   }, [selection, tool]);
   useEffect(() => {
     const engine=runtime.current;
@@ -312,12 +315,19 @@ export function PointCloudWorkspace({
         ) ||
         document.querySelector("[role=dialog],[role=menu]") ||
         (["Enter", "Space"].includes(e.code) && e.target.closest?.("button")) ||
-        e.ctrlKey ||
-        e.metaKey ||
         e.altKey ||
         e.isComposing
       )
         return;
+      if (e.ctrlKey || e.metaKey) {
+        if (e.code === 'Enter' && !e.shiftKey && !e.repeat && k.selection &&
+            ['rectangle','polygon','brush'].includes(k.tool) && e.target.matches?.('.selection-overlay') &&
+            !gesture.current && !rangeDraft.current && !k.drawing()) {
+          e.preventDefault();
+          k.applySelection();
+        }
+        return;
+      }
       const next = {
         KeyV: "navigate",
         KeyI: "inspect",
@@ -419,7 +429,7 @@ export function PointCloudWorkspace({
       1 - ((e.clientY - box.top) / box.height) * 2,
     ];
   };
-  function screenLeaf(id, points) {
+  function screenLeaf(id, points, pickedDistance) {
     if(id==='section'&&section){
       const view=runtime.current.views.find(v=>v.id==='section');view.camera.updateMatrixWorld();
       const polygon=points.map(p=>{const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(...p),view.camera);const target=new THREE.Vector3();ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0),0),target);return [target.x,target.z+dataset.metadata.offset[2]];});
@@ -431,10 +441,10 @@ export function PointCloudWorkspace({
       matrix: frozen.matrix,
       polygon: frozen.polygon,
     };
-    if (depth) {
+    if (depth && !section) {
       const view = runtime.current.views.find((v) => v.id === id),
         camera = view.camera,
-        distance = camera.position.distanceTo(view.controls.target),
+        distance = pickedDistance ?? camera.position.distanceTo(view.controls.target),
         near = Math.max(camera.near, distance - thickness / 2),
         far = Math.min(camera.far, distance + thickness / 2);
       const m = camera.projectionMatrix.elements;
@@ -668,7 +678,8 @@ export function PointCloudWorkspace({
             {selectionTargetLabel ||
               t("目标类别：{0}（{1}）", { 0: targetCategoryName, 1: category })}
           </button>
-          <button className="primary" onClick={onApplyClassification}>
+          <button className="primary" onClick={onApplyClassification}
+            title={`${t(selectionActionLabel)} · Ctrl+Enter`} aria-keyshortcuts="Control+Enter Meta+Enter">
             {t(selectionActionLabel)}
           </button>
           <button
@@ -757,7 +768,7 @@ export function PointCloudWorkspace({
               />
               px
             </label>
-            <span>{t("穿透 · 左键涂刷 · +/- 调整大小 · 空格导航")}</span>
+            <span className="brush-mode">{t(section ? '剖面' : !depth ? '穿透' : pickDepth ? '落笔限深' : '固定限深')}</span>
             <span className="brush-target-note">
               {t("画刷只选择点，完成后应用分类")}
             </span>
@@ -905,6 +916,11 @@ export function PointCloudWorkspace({
               {t("限制选择深度")}
             </label>}
             {depth && !section && (
+              <>
+              {tool==='brush'&&<label>
+                <input type="checkbox" checked={pickDepth} onChange={e=>setPickDepth(e.target.checked)}/>
+                {t('以落笔点为深度中心')}
+              </label>}
               <label>
                 {t("深度厚度")}
                 <input
@@ -919,6 +935,7 @@ export function PointCloudWorkspace({
                   }}
                 />
               </label>
+              </>
             )}
           </>
         )}
@@ -1134,7 +1151,7 @@ export function PointCloudWorkspace({
                       : tool === "brush"
                         ? t(
                             ['main','section'].includes(id)
-                              ? "按住左键选择点，松开完成一笔；应用后写入数据"
+                              ? "左键涂刷 · +/- 调整大小 · 空格导航 · Esc 取消"
                               : "画刷仅用于主视图",
                           )
                         : tool === "region"

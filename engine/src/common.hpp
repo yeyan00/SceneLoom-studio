@@ -65,6 +65,7 @@ struct Selection {
   std::array<double,2> sectionStart{},sectionUnit{};
   double sectionLength=0,sectionWidth=0,sectionAspect=1,sectionScale=1,sectionDisplacement=0;
   std::string kind; std::array<double,16> m{}; std::vector<std::array<double,2>> polygon;
+  double brushLeft=inf,brushRight=-inf,brushTop=inf,brushBottom=-inf;
   std::vector<std::array<double,3>> samples; double near=-1,far=1,vw=0,vh=0; bool depth=false;
   std::unique_ptr<Selection> a,b,sectionBrush;
   explicit Selection(const J& j);

@@ -23,7 +23,13 @@ try {
     check(await page.locator('.classification-floating').isVisible(),'No floating palette');
     const panel=page.getByTestId('pointcloud-classes');const before=await panel.boundingBox();const header=await panel.locator('.classification-heading').boundingBox();await page.mouse.move(header.x+40,header.y+15);await page.mouse.down();await page.mouse.move(header.x-40,header.y+40,{steps:5});await page.mouse.up();check((await panel.boundingBox()).x<before.x,'Palette did not drag');
     const choose=async id=>{await panel.getByLabel('搜索点云类别',{exact:true}).fill(String(id));await panel.locator('.class-list button').filter({has:page.locator('small',{hasText:new RegExp('^'+id+'$')})}).click();await panel.getByLabel('搜索点云类别',{exact:true}).fill('');};
-    await choose(6);await button('关闭点云分类面板').click();await page.keyboard.press('r');
+    await choose(6);
+    const visible=panel.getByLabel('显示类别 6',{exact:true});await visible.uncheck();
+    await panel.getByText('目标类别已隐藏').waitFor();await panel.getByRole('button',{name:'仅显示目标类别'}).click();
+    check(await visible.isChecked()&&!await panel.getByLabel('显示类别 2',{exact:true}).isChecked(),'class isolation failed');
+    await panel.getByRole('button',{name:'全部显示'}).click();await settle();
+    check(await panel.getByLabel('显示类别 2',{exact:true}).isChecked(),'class reset failed');
+    await button('关闭点云分类面板').click();await page.keyboard.press('r');
     let b=await page.getByTestId('view-main').boundingBox();await page.mouse.move(b.x+b.width*.43,b.y+b.height*.4);await page.mouse.down();await page.mouse.move(b.x+b.width*.68,b.y+b.height*.7,{steps:8});await page.mouse.up();
     await page.getByRole('region',{name:'选区编辑操作',exact:true}).waitFor();check(await page.getByTestId('operation-count').textContent()==='0','Selection classified automatically');
     await page.keyboard.press('b');check(await page.locator('.selection-action-bar').isVisible(),'Switch lost pending state');

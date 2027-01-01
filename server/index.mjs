@@ -514,6 +514,8 @@ async function convert(source) {
   return publicJob(job);
 }
 async function body(req) {
+  // A multibyte character can span two chunks in a large JSON request.
+  req.setEncoding('utf8');
   let value = "";
   for await (const chunk of req) {
     value += chunk;

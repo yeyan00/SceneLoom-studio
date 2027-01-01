@@ -58,17 +58,9 @@ export function useBrush({
     if (!value) return null;
     stroke.current = null;
     try {
-      const next = combineSelection(
-        value.base,
-        strokeSelection(value),
-        value.combine,
-      );
-      latest.current.onSelect(next);
-      runtime.current?.setPreview({
-        selection: next,
-        invert: latest.current.invert,
-        scope: latest.current.region || null,
-      });
+      const leaf=strokeSelection(value);
+      // Pointer events can arrive before the previous React render commits.
+      latest.current.onSelect(previous=>combineSelection(previous,leaf,value.combine));
     } catch (e) {
       latest.current.onError(e);
     }
@@ -211,6 +203,7 @@ export function useBrush({
     }
   }
   return {
+    drawing: () => !!stroke.current,
     radius,
     resize,
     navigating,
@@ -247,11 +240,18 @@ export function useBrush({
             samples: [sample(e)],
           },
         };
+        let depth=null;
+        try {
+          if(e.currentTarget.dataset.view!=='section')depth=latest.current.depthSelection?.(op.selection.samples[0],op.selection.viewport);
+        } catch(error) {
+          latest.current.onError(error);
+          return;
+        }
         stroke.current = {
           op,
           section:engine.section,
           sectionView:e.currentTarget.dataset.view==='section',
-          depth: e.currentTarget.dataset.view==='section'?null:latest.current.depthSelection?.(),
+          depth,
           base: latest.current.selection,
           combine: e.shiftKey
             ? e.altKey

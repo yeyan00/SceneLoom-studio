@@ -34,6 +34,35 @@ const definition = () => ({
     },
   ],
 });
+test('save and recovery preserve labels split inside UTF-8 characters', async () => {
+  const service = await startTestServer();
+  try {
+    const source = await createForestFixture(path.join(service.home, 'cloud'));
+    const {dataset} = await service.api('/open', {path:source});
+    for (const route of ['save', 'session']) {
+      const labelSet = definition();
+      labelSet.classes[1].name = '地面📍' + route;
+      const bytes = Buffer.from(JSON.stringify({sourceRevision:dataset.revision,
+        workspace:{region:null}, labelSet, operations:[], cursor:0}));
+      const first = bytes.indexOf('建筑') + 1, second = bytes.indexOf('📍') + 2;
+      assert.ok(first > 1 && second > first);
+      async function* chunks() {
+        yield bytes.subarray(0,first);
+        await new Promise(resolve => setTimeout(resolve,50));
+        yield bytes.subarray(first,second);
+        await new Promise(resolve => setTimeout(resolve,50));
+        yield bytes.subarray(second);
+      }
+      const response = await fetch(`${service.url}/api/datasets/${dataset.id}/${route}`, {
+        method:'POST', body:chunks(), duplex:'half', headers:{'Content-Type':'application/json'},
+      });
+      assert.ok(response.ok, await response.text());
+      const saved = (await service.api('/open', {path:source})).dataset.session.labelSet;
+      assert.deepEqual(saved.classes.find(c => c.id === 2).aliases, ['建筑']);
+      assert.equal(saved.classes.find(c => c.id === 42).name, '地面📍' + route);
+    }
+  } finally { await service.close(); }
+});
 test("label library CRUD, revision conflicts and project snapshots survive packaging without library", async () => {
   const service = await startTestServer();
   try {

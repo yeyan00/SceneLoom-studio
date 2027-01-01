@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   ChevronRight,
   Cloud,
@@ -27,6 +27,9 @@ export function ProjectDataTree({
   onVisibility,onReferenceGain,
 }) {
   const count = points.length + sources.length;
+  const [search, setSearch] = useState('');
+  const query = search.trim().toLowerCase();
+  const matchesLayer = entry => (entry.name || entry.metadata?.name || '').toLowerCase().includes(query);
   return (
     <div className="project-data-tree" data-testid="project-data-tree">
       <div className="section-caption project-data-heading">
@@ -49,16 +52,20 @@ export function ProjectDataTree({
           <Plus size={15} />
         </button>
       </div>
+      {(count > 1 || search) && <input type="search" className="layer-search" aria-label={t('搜索图层')} placeholder={t('搜索图层')} value={search} onChange={event => setSearch(event.target.value)} />}
+      {query && ![...points, ...sources].some(matchesLayer) && <div className="empty-data-type" role="status">{t('未找到匹配的图层')}</div>}
       {dataTypes
         .filter((type) => type.id !== "project")
         .map((type) => {
           const Icon = icons[type.id];
-          const entries =
+          const layers =
             type.id === "pointcloud"
               ? points
               : sources.filter((source) => source.type === type.id);
+          const entries = query ? layers.filter(matchesLayer) : layers;
+          if (query && !entries.length) return null;
           return (
-            <details className="data-type-group" key={type.id} open>
+            <details className="data-type-group" key={type.id + (query ? '-search' : '')} open>
               <summary>
                 <ChevronRight size={13} className="data-group-chevron" />
                 <Icon size={15} />
@@ -103,7 +110,7 @@ export function ProjectDataTree({
                     </div>
                     {active && <i />}
                   </button>
-                  {point&&<label className="reference-gain" title={t('参考亮度')}><input aria-label={t('参考亮度：{0}',{0:name})} type="range" min="0.1" max="1" step="0.05" value={entry.referenceGain??.55} disabled={busy} onChange={e=>onReferenceGain(entry,Number(e.target.value))}/></label>}
+                  {point&&points.length>1&&<label className="reference-gain" title={t('参考亮度')}><input aria-label={t('参考亮度：{0}',{0:name})} type="range" min="0.1" max="1" step="0.05" value={entry.referenceGain??.55} disabled={busy} onChange={e=>onReferenceGain(entry,Number(e.target.value))}/></label>}
                   </div>
                 );
               })}

@@ -2,6 +2,7 @@ import { main } from "../../vendor/supersplat/src/main.ts";
 import { i18n } from "../../vendor/supersplat/src/ui/localization.ts";
 import styles from "../../vendor/supersplat/src/ui/scss/style.scss?inline";
 import { Color, Vec3 } from "playcanvas";
+import { NumericInput } from '@playcanvas/pcui';
 
 // Font-face rules inside a shadow tree are ignored by Chromium. Register only
 // the icon font globally; all editor layout and theme rules stay in the tree.
@@ -279,7 +280,14 @@ export class GaussianRuntime {
       try {
         scene.app.destroy();
       } finally {
+        // PCUI color channels are appended as raw DOM children, so parent
+        // destruction skips their document-level pointerlockchange listeners.
+        const inputs = Array.from(editorUI.appContainer.dom.querySelectorAll('.pcui-numeric-input'), el => el.ui);
+        // PlayCanvas can retain its last device and canvas in a shared bind group.
+        // Detach the canvas from the editor tree after device shutdown.
+        editorUI.canvas.remove();
         editorUI.appContainer.destroy();
+        for (const input of inputs) if (input instanceof NumericInput) input.destroy();
         this.root.replaceChildren();
         delete this.host.dataset.diagnostics;
       }

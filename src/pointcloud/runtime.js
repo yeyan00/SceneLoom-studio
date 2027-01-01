@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import {cloudTranslation} from '../../shared/cloud-layers.mjs';
+import {cloudTranslation,DEFAULT_POINT_BUDGET} from '../../shared/cloud-layers.mjs';
 import {maskReferences} from '../../shared/point-masks.mjs';
-import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { OrbitControls } from '../views/orbit-controls.js';
 import { EyeDomeLighting } from "./edl.js";
 import { regionBounds } from "../../shared/selection.mjs";
 import { pointProperties } from "../../shared/point-properties.mjs";
@@ -13,6 +13,45 @@ import {
   attributeRange,
   rampBytes,
 } from "../../shared/render-style.mjs";
+
+// A stable max heap preserves the old insertion order for equal LOD scores.
+class LodQueue {
+  items=[];
+  serial=0;
+  ahead(a,b){return a.score>b.score || (a.score===b.score && a.order<b.order);}
+  push(node,score){
+    const entry={node,score,order:this.serial++},items=this.items;
+    let i=items.length;
+    while(i>0){
+      const parent=(i-1)>>1;
+      if(!this.ahead(entry,items[parent]))break;
+      items[i]=items[parent];i=parent;
+    }
+    items[i]=entry;
+  }
+  pop(){
+    const items=this.items,first=items[0],last=items.pop();
+    if(!items.length)return first;
+    let i=0;
+    while(i*2+1<items.length){
+      let child=i*2+1;
+      if(child+1<items.length&&this.ahead(items[child+1],items[child]))child++;
+      if(!this.ahead(items[child],last))break;
+      items[i]=items[child];i=child;
+    }
+    items[i]=last;return first;
+  }
+}
+
+function selectedInDrawRange(node,count){
+  const geometry=node.object.geometry,highlight=geometry.getAttribute('highlight'),index=geometry.index;
+  const cached=node.highlightStats;
+  if(cached&&cached.count===count&&cached.indexVersion===index.version&&cached.highlightVersion===highlight.version)return cached.total;
+  let total=0;
+  for(let i=0;i<count;i++)total+=highlight.array[index.array[i]];
+  node.highlightStats={count,indexVersion:index.version,highlightVersion:highlight.version,total};
+  return total;
+}
 
 let runtimeSerial=0;
 class WorkerPool {
@@ -91,7 +130,8 @@ export class PointCloudRuntime {
       frameIntervals: [],
     };
     this.epoch = 0;
-    this.budget = 600000;
+    this.budget = DEFAULT_POINT_BUDGET;
+    this.editEpoch = 0;
     this.mode = "height";
     this.loading = 0;
     this.disposed = false;
@@ -205,13 +245,18 @@ export class PointCloudRuntime {
         this.metrics.interactionMs = this.editRequestedAt
           ? performance.now() - this.editRequestedAt
           : 0;
+        if(!feedbackStroke)this.requestSchedule();
       }
       this.metrics.frames++;
       this.metrics.frameMs = performance.now() - frameStart;
-      if (t - this.lastSchedule > 250) {
+      // Update LOD more frequently during navigation, then refine once
+      // damping ends. Keep the user's point budget and editing density fixed.
+      const moving=t-this.lastMotion<100;
+      if (!this.scheduleRequested && (t-this.lastSchedule>(moving?80:250) || (this.wasMoving&&!moving))) {
         this.lastSchedule = t;
         this.schedule().catch(this.onError);
       }
+      this.wasMoving=moving;
     };
     this.renderer.setAnimationLoop(this.animate);
   }
@@ -221,7 +266,10 @@ export class PointCloudRuntime {
       active && !document.hidden ? this.animate : null,
     );
     this.lastFrameTime = undefined;
-    if (active) this.updateViewSizes();
+    if (active && !document.hidden) {
+      this.updateViewSizes();
+      this.requestSchedule();
+    }
   }
   async range(file, offset, size) {
     if (size === 0n) return new ArrayBuffer(0);
@@ -295,7 +343,9 @@ export class PointCloudRuntime {
   sceneBounds(){const box=new THREE.Box3();for(const layer of this.pointLayers())if(layer.root&&layer.layerVisible)box.union(layer.root.box.clone().translate(layer.translation));return box;}
   fitScene(){const box=this.sceneBounds();if(box.isEmpty())return;this.fitBounds(box);}
   async hierarchy(node) {
+    const signal=this.abort.signal;
     const b = await this.range("hierarchy.bin", node.offset, node.size);
+    signal.throwIfAborted();
     if (b.byteLength % 22) throw new Error("层级块长度无效");
     const v = new DataView(b),
       queue = [node];
@@ -352,7 +402,19 @@ export class PointCloudRuntime {
     });
     this.updateViewSizes();
   }
+  updateClipping() {
+    if(!this.root)return;
+    const box=this.sceneBounds(),radius=Math.max(box.getSize(new THREE.Vector3()).length()/2,1e-6);
+    const range=this.camera.position.distanceTo(this.controls.target);
+    // Whole-dataset clipping is unsuitable after zooming into centimeter/raw
+    // sized details. Keep precision tied to the current orbit distance.
+    this.controls.minDistance=Math.max(radius*1e-8,1e-8);
+    const near=Math.max(1e-8,Math.min(radius/1000,range/1000));
+    const far=Math.max(near*100,this.camera.position.distanceTo(box.getCenter(new THREE.Vector3()))+radius*2);
+    if(Math.abs(this.camera.near-near)>near*.01||Math.abs(this.camera.far-far)>far*.01){this.camera.near=near;this.camera.far=far;this.camera.updateProjectionMatrix();}
+  }
   updateViewSizes() {
+    if (this.pendingFit) this.fitBounds(this.pendingFit);
     for (const view of this.views.length
       ? this.views
       : [{ camera: this.camera, element: this.container }]) {
@@ -391,7 +453,8 @@ export class PointCloudRuntime {
         (view.id !== "main" && !this.region && !this.section)
       )
         continue;
-      view.controls.update();
+      if(view.controls.update())this.lastMotion=performance.now();
+      if(view.id==='main')this.updateClipping();
       const box = view.element.getBoundingClientRect(),
         viewport = {
           x: box.left - rect.left,
@@ -516,7 +579,9 @@ export class PointCloudRuntime {
     this.applyPreview(preview);
   }
   applyPreview(preview) {
+    const previous = this.preview;
     this.preview = preview ? { ...preview, ...this.editFilter() } : null;
+    if(!previous&&!this.preview)return;
     this.uniforms.selectionColor.value.set(...(maskReferences(preview).length?[1,.15,.12]:[1,.85,.15]));
     this.epoch++;
     this.editRequestedAt = performance.now();
@@ -594,14 +659,17 @@ export class PointCloudRuntime {
   restoreViews(states) {
     for (const view of this.views) {
       const state = states?.[view.id];
-      if (!state) continue;
+      if (!state || ![state.position,state.target,state.up].every(v=>Array.isArray(v) && v.length===3 && v.every(Number.isFinite)) ||
+          !Number.isFinite(state.zoom) || state.zoom<=0 || !state.up.some(Boolean) ||
+          state.position.every((x,i)=>x===state.target[i])) continue;
+      if (view.id==='main') this.pendingFit=null;
       view.camera.position.fromArray(state.position);
       view.controls.target.fromArray(state.target);
       view.camera.up.fromArray(state.up);
       view.camera.zoom = state.zoom;
       view.locked = state.locked;
       view.controls.enableRotate = !state.locked;
-      if (state.height && view.camera.isOrthographicCamera) {
+      if (Number.isFinite(state.height) && state.height>0 && view.camera.isOrthographicCamera) {
         view.camera.top = state.height / 2;
         view.camera.bottom = -state.height / 2;
       }
@@ -641,15 +709,30 @@ export class PointCloudRuntime {
     if (!view) return null;
     view.camera.updateMatrixWorld();
     const p = new THREE.Vector3();
+    const {clientWidth:width,clientHeight:height}=view.element;
+    if(!width||!height)return null;
+    // Cull whole Potree blocks outside the cursor's pixel window. Section
+    // coordinates are transformed per point, so keep their original path.
+    let pickFrustum;
+    if(viewId!=='section'&&Number.isFinite(tolerance)&&tolerance>=0){
+      const sx=width/(2*tolerance+2),sy=height/(2*tolerance+2);
+      const crop=new THREE.Matrix4().set(
+        sx,0,0,-ndc[0]*sx, 0,sy,0,-ndc[1]*sy, 0,0,1,0, 0,0,0,1,
+      );
+      pickFrustum=new THREE.Frustum().setFromProjectionMatrix(
+        crop.multiply(view.camera.projectionMatrix).multiply(view.camera.matrixWorldInverse));
+    }
     let best = null,
       bestDistance = Infinity,
       bestDepth = Infinity;
     for (const node of this.nodes.values()) {
       if (!node.object?.visible) continue;
+      if(pickFrustum&&node.box&&!pickFrustum.intersectsBox(node.box))continue;
       const positions = node.object.geometry.getAttribute("position"),
         indices = node.object.geometry.index?.array;
       if (!indices) continue;
-      for (let ordinal=0;ordinal<Math.min(indices.length,node.object.geometry.drawRange.count);ordinal++) {
+      const drawn=Math.min(node.object.geometry.index.count,node.object.geometry.drawRange.count);
+      for (let ordinal=0;ordinal<drawn;ordinal++) {
         const index=indices[ordinal];
         p.fromBufferAttribute(positions, index);
         const x = p.x,
@@ -669,10 +752,9 @@ export class PointCloudRuntime {
         }
         p.project(view.camera);
         if (p.z < -1 || p.z > 1) continue;
-        const d = Math.hypot(
-          ((p.x - ndc[0]) * view.element.clientWidth) / 2,
-          ((p.y - ndc[1]) * view.element.clientHeight) / 2,
-        );
+        const px=(p.x-ndc[0])*width/2,py=(p.y-ndc[1])*height/2;
+        if(Math.abs(px)>tolerance||Math.abs(py)>tolerance)continue;
+        const d = Math.hypot(px,py);
         if (
           d <= tolerance &&
           (d < bestDistance - 0.5 ||
@@ -750,27 +832,31 @@ export class PointCloudRuntime {
     this.fitBounds(new THREE.Box3(min,max));
   }
   fitBounds(bounds){
+    const element = this.views.find(v=>v.id==='main')?.element || this.container;
+    if (!element.clientWidth || !element.clientHeight) {
+      this.pendingFit=bounds;
+      return;
+    }
+    this.pendingFit=null;
+    const damping=this.controls.enableDamping;
+    this.controls.enableDamping=false;
+    this.controls.update();
     const sphere = bounds.getBoundingSphere(new THREE.Sphere()),
-      size = Math.max(sphere.radius, 1);
-    const element =
-      this.views.find((v) => v.id === "main")?.element || this.container;
+      size = Math.max(sphere.radius, 1e-6);
     const aspect = element.clientWidth / Math.max(element.clientHeight, 1);
     this.camera.aspect = aspect;
     const vertical = THREE.MathUtils.degToRad(this.camera.fov) / 2,
       horizontal = Math.atan(Math.tan(vertical) * aspect),
       distance = (size / Math.sin(Math.min(vertical, horizontal))) * 1.08;
+    const direction=new THREE.Vector3(0.15,-0.8,0.95);
     this.controls.target.copy(sphere.center);
-    this.camera.position
-      .copy(sphere.center)
-      .add(
-        new THREE.Vector3(0.15, -0.8, 0.95)
-          .normalize()
-          .multiplyScalar(distance),
-      );
+    this.camera.position.copy(sphere.center).addScaledVector(direction.normalize(),distance);
     this.camera.near = Math.max(size / 1000, 0.1);
     this.camera.far = distance + size * 30;
     this.camera.updateProjectionMatrix();
     this.controls.update();
+    this.updateClipping();
+    this.controls.enableDamping=damping;
   }
   async load(node) {
     node.loading = true;
@@ -778,6 +864,7 @@ export class PointCloudRuntime {
     const dataset = this.dataset;
     try {
       if (node.type === 2) await this.hierarchy(node);
+      if(this.disposed || dataset!==this.dataset || !(this.owner || this).active || document.hidden)return;
       if (!node.size || !node.count) return;
       const stride=this.metadata.attributes.reduce((sum,a)=>sum+a.size,0);
       if(node.size!==BigInt(node.count*stride))throw Error('点块字节数与源点布局不匹配');
@@ -796,6 +883,8 @@ export class PointCloudRuntime {
       );
       if (this.disposed || dataset !== this.dataset){this.pool.run('forget',{key:this.nodeKey(node)}).catch(()=>{});return;}
       node.data = decoded;
+      // A replacement block has a fresh worker cache, even during a stroke.
+      node.committedEpoch = undefined;
       node.loadedCount=loadedCount;
       for (const category of decoded.categories)
         this.observedCategories.add(category);
@@ -813,7 +902,7 @@ export class PointCloudRuntime {
           );
       geometry.setAttribute(
         "highlight",
-        new THREE.BufferAttribute(new Float32Array(loadedCount), 1),
+        new THREE.BufferAttribute(new Uint8Array(loadedCount), 1),
       );
       geometry.setAttribute(
         "classificationColor",
@@ -846,6 +935,20 @@ export class PointCloudRuntime {
         const epoch = this.epoch,
           object = node.object,
           start = performance.now();
+        const liveStroke = this.selectionStroke && this.preview?.selection?.kind === 'brush' && !this.preview.rangeSelection && !this.brush;
+        if (liveStroke && node.committedEpoch === this.editEpoch) {
+          const {highlights} = await this.pool.run('highlight', {
+            key: this.nodeKey(node), preview: this.preview, strokeId: this.selectionStroke.id,
+          });
+          if (this.disposed || node.object !== object) return;
+          if (epoch !== this.epoch) { this.metrics.staleResults++; continue; }
+          const attribute = object.geometry.getAttribute('highlight');
+          attribute.array.set(highlights);
+          attribute.needsUpdate = true;
+          node.evaluated = epoch;
+          this.metrics.editMs = performance.now() - start;
+          continue;
+        }
         const operations = this.operations.filter((op) => this.mayAffect(node, op));
         const pointLabels = await this.pointLabels(node,[...operations,this.preview,this.brush]);
         if(this.disposed||node.object!==object)return;
@@ -866,14 +969,13 @@ export class PointCloudRuntime {
           this.metrics.staleResults++;
           continue;
         }
-        object.geometry.setAttribute(
-          "classificationColor",
-          new THREE.BufferAttribute(result.colors, 3),
-        );
-        object.geometry.setAttribute(
-          "highlight",
-          new THREE.BufferAttribute(result.highlights, 1),
-        );
+        const colors = object.geometry.getAttribute('classificationColor');
+        colors.array.set(result.colors);
+        colors.needsUpdate = true;
+        const highlight = object.geometry.getAttribute('highlight');
+        highlight.array.set(result.highlights);
+        highlight.needsUpdate = true;
+        node.committedEpoch = this.editEpoch;
         node.effective = result.effective;
         node.allIndices = result.indices;
         this.filterNode(node);
@@ -889,10 +991,11 @@ export class PointCloudRuntime {
     }
   }
   requestSchedule() {
-    if (this.disposed || this.scheduleRequested) return;
+    if (this.disposed || !this.active || document.hidden || this.scheduleRequested) return;
     this.scheduleRequested = true;
-    requestAnimationFrame(() => {
+    requestAnimationFrame((t) => {
       this.scheduleRequested = false;
+      this.lastSchedule=t;
       if (!this.disposed) this.schedule().catch(this.onError);
     });
   }
@@ -1021,7 +1124,8 @@ export class PointCloudRuntime {
     return node.box.intersectsBox(box);
   }
   setOperations(operations) {
-    if (JSON.stringify(this.operations) === JSON.stringify(operations)) return;
+    if (this.operations.length === operations.length && this.operations.every((op, i) => op === operations[i])) return;
+    this.editEpoch++;
     this.operations = operations;
     this.epoch++;
     this.editRequestedAt = performance.now();
@@ -1034,13 +1138,14 @@ export class PointCloudRuntime {
     const colors = Object.fromEntries(classes.map((c) => [c.id, c.color]));
     if (JSON.stringify(colors) === JSON.stringify(this.classColors)) return;
     this.classColors = colors;
+    this.editEpoch++;
     this.epoch++;
     this.editRequestedAt = performance.now();
     for (const node of this.nodes.values())
       if (node.object) this.applyNode(node).catch(this.onError);
   }
   async schedule() {
-    if (!this.root || this.disposed) return;
+    if (!this.root || this.disposed || !this.active || globalThis.document?.hidden) return;
     const active = this.views.length
       ? this.views.filter(
           (v) =>
@@ -1049,6 +1154,7 @@ export class PointCloudRuntime {
              (v.id === "main" || this.region || this.section),
         )
       : [{ camera: this.camera, id: "main" }];
+    if(!active.length)return;
     const frustums = active.map((view) => {
       view.camera.updateMatrixWorld();
       return {
@@ -1071,10 +1177,9 @@ export class PointCloudRuntime {
     const layers=this.pointLayers().filter(layer=>layer.root&&layer.layerVisible&&!layer.failed),budget=Math.max(1,Math.floor(this.budget));
     const references=layers.filter(layer=>layer!==this),activeShare=layers.includes(this)?(references.length?Math.ceil(budget*.6):budget):0;
     const shares=new Map([[this,activeShare]]);references.forEach((layer,i)=>shares.set(layer,Math.floor((budget-activeShare)/references.length)+(i<(budget-activeShare)%references.length?1:0)));
-    const priorities = new Map();
-    const priority = (node,layer) => {
-      if (priorities.has(node)) return priorities.get(node);
-      const sceneBox=node.box.clone().translate(layer.translation),size = sceneBox.getSize(new THREE.Vector3()).length();
+    const sizeVector=new THREE.Vector3();
+    const priority = (sceneBox) => {
+      const size = sceneBox.getSize(sizeVector).length();
       const value = Math.max(
         ...active.map(
           (view) =>
@@ -1088,15 +1193,14 @@ export class PointCloudRuntime {
         ),
       );
       const weighted=this.section&&this.sectionMayAffect({box:sceneBox})?value*8:value;
-      priorities.set(node, weighted);
       return weighted;
     };
     const wanted = [],allocations=new Map();
     for(const layer of layers){
-    const queue=[layer.root];let remaining=shares.get(layer)||0;
-    while (queue.length) {
-      queue.sort((a, b) => priority(b,layer) - priority(a,layer));
-      const n = queue.shift();
+    const queue=new LodQueue();let remaining=shares.get(layer)||0;
+    const layerStart=wanted.length;
+    const nodeLimit=Math.max(181,Math.ceil(remaining/12000));
+    const enqueue=n=>{
       const sceneBox=n.box.clone().translate(layer.translation);
       if (
         !frustums.some(
@@ -1106,31 +1210,51 @@ export class PointCloudRuntime {
         ) &&
         n !== layer.root
       )
-        continue;
-      if(remaining<=0)break;
-      // Empty hierarchy nodes can still have children. Traverse them without
-      // consuming a read slot every frame; proxies must fetch their hierarchy.
+        return;
+      queue.push(n,priority(sceneBox));
+    };
+    enqueue(layer.root);
+    while (queue.items.length && remaining>0) {
+      const {node:n}=queue.pop();
+      // Resolved empty branches do not consume candidate slots. A proxy
+      // still needs a hierarchy request even when its point count is zero.
       if (n.type !== 2 && !n.count) {
-        queue.push(...n.children);
+        for (const child of n.children) enqueue(child);
         continue;
       }
       const take=Math.min(n.count||0,remaining);allocations.set(n,take);n.requestCount=take;wanted.push({node:n,layer});remaining-=take;
-      if (n.type !== 2) queue.push(...n.children);
-      if (wanted.length > 180) break;
+      if (wanted.length-layerStart>=nodeLimit) break;
+      if (remaining>0 && n.type !== 2) for(const child of n.children)enqueue(child);
     }
     }
     const keys = new Set(wanted.map(({node}) => node));
     const all=this.pointLayers().flatMap(layer=>[...layer.nodes.values()].map(node=>({node,layer})));
-    for(const {node:n}of all)if(n.object){n.object.visible=keys.has(n)&&n.evaluated!==undefined;n.object.geometry.setDrawRange(0,allocations.get(n)||0);}
+    for(const {node:n,layer}of all)if(n.object){
+      n.object.visible=keys.has(n)&&n.evaluated!==undefined&&(n.object.visible||n.evaluated===layer.epoch);
+      n.object.geometry.setDrawRange(0,allocations.get(n)||0);
+    }
     let loading=this.pointLayers().reduce((sum,layer)=>sum+layer.loading,0);
     const overCacheBudget=all.reduce((sum,{node})=>sum+(node.data?node.loadedCount:0),0)>budget*2.5;
     for (const {node:n,layer} of wanted) {
       n.used = performance.now();
-      if(n.object&&(n.loadedCount<n.requestCount||overCacheBudget&&n.loadedCount>n.requestCount)&&!n.applying){this.scene.remove(n.object);n.object.geometry.dispose();this.pool.run('forget',{key:layer.nodeKey(n)}).catch(()=>{});n.pointLabelCache?.clear();delete n.object;delete n.data;delete n.effective;delete n.allIndices;delete n.evaluated;}
-      if(!n.object&&!n.loading&&!n.failed&&loading<2){loading++;layer.load(n);}
+      if(n.object&&(n.loadedCount<n.requestCount||overCacheBudget&&n.loadedCount>n.requestCount)&&!n.applying&&!n.loading&&loading<2){
+        if(n.evaluated===layer.epoch&&n.object.visible){
+          if(n.fallback){this.scene.remove(n.fallback);n.fallback.geometry.dispose();}
+          n.fallback=n.object;n.fallbackEpoch=layer.epoch;
+        }
+        else {this.scene.remove(n.object);n.object.geometry.dispose();}
+        this.pool.run('forget',{key:layer.nodeKey(n)}).catch(()=>{});n.pointLabelCache?.clear();delete n.object;delete n.data;delete n.effective;delete n.allIndices;delete n.evaluated;
+      }
+      // Proxy nodes still need their hierarchy, but resolved empty nodes have
+      // nothing to load. Retrying them each frame inflates the loading count
+      // and can starve nonempty nodes later in the queue.
+      if(!n.object&&!n.loading&&!n.failed&&loading<2&&(n.type===2||(n.size>0n&&n.requestCount>0))){loading++;layer.load(n);}
+    }
+    for(const {node:n,layer} of all)if(n.fallback&&(!keys.has(n)||n.object?.visible||n.failed||n.fallbackEpoch!==layer.epoch)){
+      this.scene.remove(n.fallback);n.fallback.geometry.dispose();delete n.fallback;
     }
     let cached=all.filter(({node})=>node.data),cachedPoints=cached.reduce((sum,{node})=>sum+node.loadedCount,0);
-    for (const {node:n,layer} of cached.sort((a,b)=>a.node.used-b.node.used))
+    if(cachedPoints>budget*2.5)for (const {node:n,layer} of cached.sort((a,b)=>a.node.used-b.node.used))
       if (cachedPoints > budget * 2.5 && n.object && !keys.has(n) && !n.applying) {
         cachedPoints -= n.loadedCount;
         this.scene.remove(n.object);
@@ -1141,6 +1265,7 @@ export class PointCloudRuntime {
         delete n.effective;
         delete n.allIndices;
         delete n.evaluated;
+        delete n.highlightStats;
       }
     const visible = [...this.nodes.values()].filter((n) => n.object?.visible);
     const drawn=n=>Math.min(n.object.geometry.index.count,n.object.geometry.drawRange.count);
@@ -1158,7 +1283,7 @@ export class PointCloudRuntime {
         0,
       ),
       selectedPoints: visible.reduce(
-        (sum, n) => sum + n.object.geometry.index.array.subarray(0,drawn(n)).reduce((v,i)=>v+n.object.geometry.getAttribute('highlight').array[i],0),
+        (sum, n) => sum + selectedInDrawRange(n,drawn(n)),
         0,
       ),
       readBytes: this.metrics.readBytes,
@@ -1171,6 +1296,7 @@ export class PointCloudRuntime {
         (v) => v.element.clientWidth && (v.id === "main" || this.region || this.section),
       ).length,
       mainCamera: this.selection([], false, "main").matrix,
+      navigation:{position:this.camera.position.toArray(),target:this.controls.target.toArray(),distance:this.controls.getDistance(),near:this.camera.near,far:this.camera.far,enabled:this.controls.enabled,rotate:this.controls.enableRotate,zoomToCursor:this.controls.zoomToCursor},
       sceneOrigin:this.metadata.offset,layers:layerStats,totalVisiblePoints:layerStats.reduce((sum,l)=>sum+l.visiblePoints,0),pointBudget:budget,workerCount:this.pool.workers.length,activeReads:this.readQueue.active,
     });
     this.onStats({
@@ -1286,9 +1412,16 @@ export class PointCloudRuntime {
           (i) => !this.hiddenClasses.has(node.effective[i]),
         )
       : node.allIndices;
-    node.object.geometry.setIndex(new THREE.BufferAttribute(indices, 1));
-    const highlights = node.object.geometry.getAttribute("highlight").array;
-    node.previewCount = indices.reduce((sum, i) => sum + highlights[i], 0);
+    const geometry=node.object.geometry;
+    // Deleting, undoing and toggling classes change the active prefix. Keep
+    // one GPU allocation per resident block, including when all points hide.
+    const capacity=geometry.getAttribute('position').count;
+    if(!geometry.index)geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(capacity),1).setUsage(THREE.DynamicDrawUsage));
+    const index=geometry.index;
+    index.array.set(indices);
+    index.count=indices.length;
+    index.needsUpdate=true;
+    node.highlightStats=null;
   }
   editFilter() {
     return { ...(this.renderStyle.hiddenClasses.length ? { hiddenClasses:[...this.renderStyle.hiddenClasses] } : {}),
@@ -1312,6 +1445,7 @@ export class PointCloudRuntime {
       if (n.object) this.applyNode(n).catch(this.onError);
   }
   clear() {
+    for(const n of this.nodes.values())if(n.fallback){this.scene.remove(n.fallback);n.fallback.geometry.dispose();}
     this.observedCategories.clear();
     for (const n of this.nodes.values())
       if (n.object) {
@@ -1323,6 +1457,7 @@ export class PointCloudRuntime {
     this.root = null;
   }
   dispose() {
+    if (this.disposed) return;
     this.disposed = true;
     this.abort?.abort();
     for(const layer of this.references.values())layer.dispose();this.references.clear();
@@ -1335,12 +1470,16 @@ export class PointCloudRuntime {
       .forEach((v) => v.controls.dispose());
     this.regionHelper?.geometry.dispose();
     this.regionHelper?.material.dispose();
+    this.sectionHelper?.geometry.dispose();
+    this.sectionHelper?.material.dispose();
     this.clear();
     this.pool.dispose();
     this.material.dispose();
     this.uniforms.ramp.value?.dispose();
     this.edl.dispose();
     this.renderer.dispose();
+    this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
+
 }

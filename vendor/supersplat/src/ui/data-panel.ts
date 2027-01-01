@@ -336,7 +336,7 @@ class DataPanel extends Container {
         statsCountLabel.className = 'histogram-stats-label';
         i18n.onChange(() => {
             statsCountLabel.textContent = `${i18n.t('panel.splat-data.totals.splats')}:`;
-        });
+        }, this);
         const statsCountValue = document.createElement('span');
         statsCountValue.className = 'histogram-stats-value';
         statsCountRow.appendChild(statsCountLabel);
@@ -348,7 +348,7 @@ class DataPanel extends Container {
         statsSelectedLabel.className = 'histogram-stats-label';
         i18n.onChange(() => {
             statsSelectedLabel.textContent = `${i18n.t('panel.splat-data.totals.selected')}:`;
-        });
+        }, this);
         const statsSelectedValue = document.createElement('span');
         statsSelectedValue.className = 'histogram-stats-value';
         statsSelectedRow.appendChild(statsSelectedLabel);
@@ -398,7 +398,7 @@ class DataPanel extends Container {
             if (splat) {
                 populateDataSelector(splat);
             }
-        });
+        }, this);
 
         let pendingToken = 0;
         let lastGpuMode = 0;

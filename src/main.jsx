@@ -49,7 +49,7 @@ import { ClassificationPanel } from "./panels/ClassificationPanel.jsx";
 import { RenderPanel } from "./panels/RenderPanel.jsx";
 import { resolveRenderStyle, modeAvailable } from "../shared/render-style.mjs";
 import { usePointEditHistory } from "./editor/usePointEditHistory.js";
-import { editSignature } from "../shared/history.mjs";
+import { editSnapshot, sameEditSnapshot } from "../shared/history.mjs";
 import { useI18n } from "./i18n.jsx";
 import { api, activity } from "./api.js";
 import { Toolbox } from "./panels/Toolbox.jsx";
@@ -74,7 +74,7 @@ import { ViewTabs } from "./views/ViewTabs.jsx";
 import { TilesView } from "./views/TilesView.jsx";
 import { desktop, pickProjectDestination } from "./desktop.js";
 import { ProjectDataTree } from "./panels/ProjectDataTree.jsx";
-import {pointLayerReference,referenceDisplayKey} from '../shared/cloud-layers.mjs';
+import {DEFAULT_POINT_BUDGET,POINT_BUDGETS,pointLayerReference,referenceDisplayKey} from '../shared/cloud-layers.mjs';
 import { OpenDataForm } from "./panels/OpenDataForm.jsx";
 import {
   RibbonButton as Button,
@@ -97,6 +97,17 @@ function App() {
   const history = usePointEditHistory();
   const { selection, setSelection, invert, setInvert } = history;
   const { operations, cursor } = history;
+  const activeOperations=useMemo(()=>operations.slice(0,cursor),[operations,cursor]);
+  // Commands are immutable. Share one ordered revision across tool panels,
+  // including legacy commands without IDs and branches after undo.
+  const commandKeys=useRef({ids:new WeakMap(),next:0});
+  const operationKey=useMemo(()=>{
+    const keys=commandKeys.current;
+    return activeOperations.map(op=>{
+      if(!keys.ids.has(op))keys.ids.set(op,++keys.next);
+      return keys.ids.get(op);
+    }).join(',');
+  },[activeOperations]);
   const [workspace, setWorkspace] = useState({ region: null });
   const [saving, setSaving] = useState(false);
   const [closingApp, setClosingApp] = useState(false);
@@ -247,7 +258,7 @@ function App() {
     [classQuery, setClassQuery] = useState(""),
     [category, setCategory] = useState(2),
     [tab, setTab] = useState("project"),
-    [budget, setBudget] = useState(600000),
+    [budget, setBudget] = useState(DEFAULT_POINT_BUDGET),
     [stats, setStats] = useState({}),
     [settings, setSettings] = useState({
       storageMode: "adjacent",
@@ -287,8 +298,8 @@ function App() {
       },
     }));
   }
-  function setMode(mode) {
-    patchRenderStyle({ mode });
+  function setMode(nextMode) {
+    if(mode!==nextMode)patchRenderStyle({ mode:nextMode });
   }
   function setPointSize(pointSize) {
     patchRenderStyle({ pointSize });
@@ -297,15 +308,14 @@ function App() {
     patchRenderStyle({ edl });
   }
   const classes = labelSet.classes;
-  const observedIds = [
+  const observedIds = useMemo(()=>[
     ...new Set([
       ...(stats.observedCategories || []),
-      ...operations
-        .slice(0, cursor)
+      ...activeOperations
         .filter((op) => op.type === "classify")
         .map((op) => op.category),
     ]),
-  ].sort((a, b) => a - b);
+  ].sort((a, b) => a - b),[stats.observedCategories,activeOperations]);
   const displayClasses = [
     ...classes,
     ...observedIds
@@ -324,7 +334,7 @@ function App() {
     timer = useRef();
   const signature = useMemo(
     () =>
-      editSignature({
+      editSnapshot({
         operations,
         cursor,
         classes,
@@ -449,7 +459,7 @@ function App() {
   useEffect(() => {
     if (runtime.current) runtime.current.edlEnabled = edl;
   }, [edl, dataset?.id]);
-  const dirty = !!dataset && signature !== saved;
+  const dirty = useMemo(() => !!dataset && !sameEditSnapshot(signature, saved), [dataset, signature, saved]);
   const referencesKey = (resources) =>
     JSON.stringify(resources.map(referenceDisplayKey).sort());
   const currentReferences = [
@@ -506,8 +516,8 @@ function App() {
     return () => window.removeEventListener("beforeunload", handler);
   }, [dirty]);
   useEffect(() => {
-    runtime.current?.setOperations(operations.slice(0, cursor));
-  }, [operations, cursor]);
+    runtime.current?.setOperations(activeOperations);
+  }, [activeOperations]);
   useEffect(() => {
     runtime.current?.setMode(mode);
   }, [mode, dataset?.id]);
@@ -518,7 +528,10 @@ function App() {
     if (runtime.current) runtime.current.uniforms.pointSize.value = pointSize;
   }, [pointSize, dataset?.id]);
   useEffect(() => {
-    if (runtime.current) runtime.current.budget = budget;
+    if (runtime.current && runtime.current.budget !== budget) {
+      runtime.current.budget = budget;
+      runtime.current.requestSchedule();
+    }
   }, [budget, dataset?.id]);
   useEffect(() => {
     runtime.current?.setTool(tool);
@@ -592,7 +605,7 @@ function App() {
     const savedLabels = savedSession && labelSetForSession(savedSession);
     setSaved(
       savedSession
-        ? editSignature({
+        ? editSnapshot({
             ...savedSession,
             operations: savedSession.operations || [],
             cursor: savedSession.cursor || 0,
@@ -618,7 +631,7 @@ function App() {
     clearTimeout(timer.current);
     const value = snapshot();
     setPointDatasets(prev=>prev.map(item=>item.id===dataset.id?{...item,session:structuredClone(value)}:item));
-    if (editSignature(value) === saved) return;
+    if (sameEditSnapshot(editSnapshot(value), saved)) return;
     await enqueue(`/datasets/${dataset.id}/session`, value);
   }
   const taskManager = useTasks({
@@ -972,9 +985,10 @@ function App() {
       const value = snapshot();
       await enqueue(`/datasets/${dataset.id}/save`, value);
       if (activeDataset.current !== owner) return;
-      if (currentSignature.current === editSignature(value))
+      const savedValue = editSnapshot(value);
+      if (sameEditSnapshot(currentSignature.current, savedValue))
         recoveryPending.current = false;
-      setSaved(editSignature(value));
+      setSaved(savedValue);
       setNotice("工程已保存");
     } catch (e) {
       fail(e);
@@ -1024,7 +1038,7 @@ function App() {
       if (dataset) {
         const value = snapshot();
         await enqueue(`/datasets/${dataset.id}/save`, value);
-        setSaved(editSignature(value));
+        setSaved(editSnapshot(value));
       }
       for (const id of inactiveDirty.current) {
         if (id === dataset?.id) continue;
@@ -1190,10 +1204,11 @@ function App() {
     ["measure", t("点云测量")],
   ];
   const PluginRibbon = studioPlugins.find((p) => p.id === tab)?.Ribbon;
-  const csf = useCsf({ dataset, operations, cursor, workspace, labelSet, history, runtime, setMode, setTool });
-  const denoise=useDenoise({dataset,operations,cursor,workspace,history,runtime,selection,invert,category,labelSet,setMode,setTool});
-  const pointStatistics=usePointStatistics({dataset,operations,cursor,workspace,history,runtime,selection,invert});
-  const pointRaster=usePointRaster({dataset,operations,cursor,workspace,runtime,selection,invert,onStarted:job=>{taskManager.track(job);setDialog(null);openDock('tasks');}});
+  const pointInput={dataset,operations:activeOperations,operationKey,workspace,runtime};
+  const csf = useCsf({ ...pointInput, labelSet, history, setMode, setTool });
+  const denoise=useDenoise({...pointInput,history,selection,invert,category,labelSet,setMode,setTool});
+  const pointStatistics=usePointStatistics({...pointInput,history,selection,invert});
+  const pointRaster=usePointRaster({...pointInput,selection,invert,onStarted:job=>{taskManager.track(job);setDialog(null);openDock('tasks');}});
   function configureBuiltin(action) {
     activateView('pointcloud'); setDialog(null); runtime.current?.cancelActiveBrush?.();
     if (action === 'csf') { setTab('edit'); openDock('csf'); }
@@ -1548,7 +1563,7 @@ function App() {
                       value={budget}
                       onChange={(e) => setBudget(+e.target.value)}
                     >
-                      {[200000, 600000, 1200000, 2400000].map((n) => (
+                      {POINT_BUDGETS.map((n) => (
                         <option key={n} value={n}>
                           {t("{0} 点", { 0: format(n) })}
                         </option>
@@ -1874,7 +1889,7 @@ function App() {
                   edl={edl}
                   pointSize={pointSize}
                   budget={budget}
-                  operations={operations.slice(0, cursor)}
+                  operations={activeOperations}
                   category={category}
                   classColor={
                     classes.find((c) => c.id === category)?.color || "#65d8cb"
@@ -2127,6 +2142,8 @@ function App() {
               hidden={classFloating || dockTab !== "classification"}
             >
               <ClassificationPanel
+                hiddenClasses={renderStyle.hiddenClasses}
+                onHiddenClasses={hiddenClasses => patchRenderStyle({hiddenClasses})}
                 floating={classFloating}
                 visible={
                   !!dataset &&

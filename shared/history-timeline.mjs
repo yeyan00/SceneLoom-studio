@@ -35,7 +35,7 @@ export function historyEventLabel({ event, command }, t) {
 
 export function savedHistoryPosition(timeline, signature) {
   if (!signature) return null;
-  const saved = JSON.parse(signature);
+  const saved = typeof signature==='string'?JSON.parse(signature):signature;
   const state = {
     ...saved,
     ...restoreInteraction(saved.interaction, saved.operations, saved.cursor),

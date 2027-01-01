@@ -335,9 +335,10 @@ class Scene {
         };
 
         // force render on device restored
-        this.app.graphicsDevice.on('devicerestored', () => {
+        const restoreListener = this.app.graphicsDevice.on('devicerestored', () => {
             this.forceRender = true;
         });
+        events.cleanup(() => restoreListener.off());
 
         // fire pre and post render events on the camera
         this.app.scene.on(EVENT_PRERENDER_LAYER, (camera: CameraComponent, layer: Layer, transparent: boolean) => {

@@ -94,7 +94,11 @@ export function matchesBrush(x, y, z, expr) {
     (((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) * expr.viewport[0]) / 2;
   const py =
     ((1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * expr.viewport[1]) / 2;
-  const stack = [grid(expr)];
+  return matchesBrushPixel(px,py,expr,grid(expr));
+}
+function matchesBrushPixel(px,py,expr,root) {
+  if(px<root.minX||px>root.maxX||py<root.minY||py>root.maxY)return false;
+  const stack = [root];
   while (stack.length) {
     const node = stack.pop();
     if (px < node.minX || px > node.maxX || py < node.minY || py > node.maxY)
@@ -106,4 +110,30 @@ export function matchesBrush(x, y, z, expr) {
     } else stack.push(node.left, node.right);
   }
   return false;
+}
+
+// A live stroke has one projection and one bounding rectangle per update.
+// Restrict the expensive swept-disk test to pixels inside that rectangle.
+export function brushMatcher(expr){
+  const m=expr.matrix,root=grid(expr),[width,height]=expr.viewport;
+  // The common live update is a single disk or one new segment. Its first
+  // endpoint is included in the sweep, so no BVH traversal is required.
+  const samples=expr.samples;
+  const a=samples[0],b=samples.at(-1);
+  return (x,y,z)=>{
+    const w=m[3]*x+m[7]*y+m[11]*z+m[15];
+    if(w<=0)return false;
+    const px=((m[0]*x+m[4]*y+m[8]*z+m[12])/w+1)*width/2;
+    if(px<root.minX||px>root.maxX)return false;
+    const py=(1-(m[1]*x+m[5]*y+m[9]*z+m[13])/w)*height/2;
+    if(py<root.minY||py>root.maxY)return false;
+    const depth=(m[2]*x+m[6]*y+m[10]*z+m[14])/w;
+    if(!(depth>=-1&&depth<=1))return false;
+    if(samples.length===1){
+      const dx=px-a[0],dy=py-a[1];
+      return dx*dx+dy*dy-a[2]*a[2]<=1e-7;
+    }
+    if(samples.length===2)return swept(px,py,a,b);
+    return matchesBrushPixel(px,py,expr,root);
+  };
 }

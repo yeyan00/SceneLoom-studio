@@ -11,9 +11,9 @@ export function useDenoise(host){
   const live=useRef(null),epoch=useRef(0);
   const query={version:1,invert:false,...activePointScope(host.workspace,scope==='all'),hiddenClasses:[]};
   if(scope==='selection'){query.selection=wholeSelection?live.current?.input.query.selection:host.selection;query.invert=wholeSelection?live.current?.input.query.invert:host.invert;}
-  const input={sourceRevision:host.dataset?.revision,operations:host.operations.slice(0,host.cursor),query,categories:categories.length?categories:null,restrictNeighbors,parameters};
+  const input={sourceRevision:host.dataset?.revision,operations:host.operations,query,categories:categories.length?categories:null,restrictNeighbors,parameters};
   // Candidate editing changes the selection, not the algorithm's frozen target.
-  const freezeKey=JSON.stringify(input);
+  const freezeKey=JSON.stringify({...input,operations:host.operationKey});
   const stale=!!job&&capturedKey!==freezeKey;
   const current=useRef(null);current.current={host,freezeKey};
   useEffect(()=>()=>{epoch.current++;if(live.current?.route)api(live.current.route+'/cancel',{}).catch(()=>{});},[]);
@@ -30,7 +30,7 @@ export function useDenoise(host){
       if(token!==epoch.current){await api(route+'/cancel',{});return;}
       let result=created;while(result.status==='running'||result.status==='cancelling'){await new Promise(resolve=>setTimeout(resolve,200));if(token!==epoch.current)return;result=await api(route+'/result');setJob(result);}
       if(result.status==='failed')throw Error(result.error);if(result.status==='cancelled')return;
-      setCapturedKey(JSON.stringify(value));host.history.setSelection(result.selection,{label:'去噪候选'});host.history.setInvert(false);host.setTool('navigate');setWholeSelection(scope==='selection');
+      setCapturedKey(freezeKey);host.history.setSelection(result.selection,{label:'去噪候选'});host.history.setInvert(false);host.setTool('navigate');setWholeSelection(scope==='selection');
     }catch(e){if(token===epoch.current)setError(e.message);}finally{if(token===epoch.current)setBusy(false);}
   };
   const apply=async type=>{

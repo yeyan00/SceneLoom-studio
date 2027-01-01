@@ -13,9 +13,9 @@ export function useCsf(host) {
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const grounds = host.labelSet.classes.filter(c => !c.reserved && c.semantic === 'ground');
   const groundCategory = target === '' ? (grounds.length === 1 ? grounds[0].id : null) : Number(target);
-  const input = { sourceRevision: host.dataset?.revision, operations: host.operations.slice(0, host.cursor), ...activePointScope(host.workspace,wholeCloud),
+  const input = { sourceRevision: host.dataset?.revision, operations: host.operations, ...activePointScope(host.workspace,wholeCloud),
     labelSet: host.labelSet, groundCategory, nonGroundCategory: nonGround === '' ? null : Number(nonGround), parameters, categories: filtered ? categories : null };
-  const key = JSON.stringify([host.dataset?.id, input]);
+  const key = JSON.stringify([host.dataset?.id, {...input,operations:host.operationKey}]);
   const live = useRef(null), task = useRef(null), snapshot = useRef('');
   live.current = { host, key, input };
   let valid = !!host.dataset;

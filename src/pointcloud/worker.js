@@ -1,3 +1,4 @@
+import {brushMatcher} from '../../shared/brush.mjs';
 import { evaluatePointState, palette, selected } from "../../shared/edits.mjs";
 import { pointContext, attributeLayout } from '../../shared/point-attributes.mjs';
 import { renderAttribute, scalarReader, attributeRange } from "../../shared/render-style.mjs";
@@ -56,7 +57,7 @@ export function edit(
 ) {
   const colors = new Float32Array(positions.length),
     indices = [],
-    highlights = new Float32Array(categories.length),
+    highlights = new Uint8Array(categories.length),
     effective = new Uint8Array(categories.length),
     deleted = new Uint8Array(categories.length);
   const lut = palette.map((hex) =>
@@ -106,6 +107,32 @@ const stateOf = (result) => ({
   deleted: result.deleted,
 });
 const cache = new Map();
+// Live selection changes only the highlight buffer. Reuse the committed point
+// state and test the new swept segments, including the join to the last sample.
+export function strokeHighlights(node, preview, strokeId) {
+  const state = node.checkpoints.at(-1).state;
+  const { selection, ...filter } = preview;
+  const { samples, ...projection } = selection;
+  const signature = JSON.stringify([strokeId, filter, projection]);
+  const old = node.highlight;
+  const extend = old?.signature === signature && old.samples.length <= samples.length &&
+    old.samples.every((p,i)=>p.every((v,j)=>v===samples[i][j]));
+  const highlights = extend ? old.highlights : new Uint8Array(node.categories.length);
+  const segment = extend ? {...preview,selection:{...selection,samples:samples.slice(old.samples.length-1)}} : preview;
+  const p = node.positions;
+  const simple=!preview.invert&&!preview.scope&&!preview.rangeSelection&&!preview.hiddenClasses?.length;
+  if(simple){
+    const hit=brushMatcher(segment.selection);
+    for(let i=0,j=0;i<highlights.length;i++,j+=3){
+      if(!highlights[i]&&!state.deleted[i]&&hit(p[j],p[j+1],p[j+2]))highlights[i]=1;
+    }
+  }else for (let i=0; i<highlights.length; i++) {
+    if (state.deleted[i] || (extend && Boolean(highlights[i]) !== Boolean(preview.invert))) continue;
+    highlights[i] = Number(selected(p[3*i],p[3*i+1],p[3*i+2],segment,state.effective[i]));
+  }
+  node.highlight = {signature,samples,highlights};
+  return highlights.slice();
+}
 export function brushPreview(
   node,
   base,
@@ -213,7 +240,7 @@ export function brushPreview(
     ...live.state,
     colors: live.colors.slice(),
     indices: live.indices.slice(),
-    highlights: new Float32Array(node.categories.length),
+    highlights: new Uint8Array(node.categories.length),
   };
   node.brush = {
     ...live,
@@ -247,9 +274,14 @@ if (typeof self !== "undefined")
           metadata: data.metadata,
           layout: attributeLayout(data.metadata),
         });
+      } else if (data.type === 'highlight') {
+        const node = cache.get(data.key);
+        if (!node) throw new Error('节点已释放');
+        result = {highlights: strokeHighlights(node, data.preview, data.strokeId)};
       } else if (data.type === "update") {
         const node = cache.get(data.key);
         if (!node) throw new Error("节点已释放");
+        node.highlight = null;
         Object.assign(node.pointLabels,data.pointLabelDefinitions||{});
         const signatures = data.operations.map(
           (op) => op.id || JSON.stringify(op),

@@ -6,8 +6,8 @@ Use 64-bit Windows, a writable local folder and the [Microsoft Edge WebView2 Run
 2. Open PowerShell in the download folder. Compare the hash printed by the first command to the first field of the second command, ignoring letter case:
 
    ```powershell
-   Get-FileHash .\SceneLoom-Studio-0.1.1-win-x64.zip -Algorithm SHA256
-   Get-Content .\SceneLoom-Studio-0.1.1-win-x64.zip.sha256
+   Get-FileHash .\SceneLoom-Studio-0.1.2-win-x64.zip -Algorithm SHA256
+   Get-Content .\SceneLoom-Studio-0.1.2-win-x64.zip.sha256
    ```
 
 3. If the hashes match, extract all files into a new folder. Run `SceneLoom.exe` with its companion folders in place.

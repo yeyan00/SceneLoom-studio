@@ -8,17 +8,17 @@ import {validateSelection} from '../../shared/selection.mjs';
 export function usePointStatistics(host){
   const [scope,setScope]=useState('active'),[fieldIndex,setFieldIndex]=useState(2),[bins,setBins]=useState(32),[job,setJob]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[capturedKey,setCapturedKey]=useState('');
   const fields=host.dataset?queryFields(host.dataset.metadata):[],field=fields[fieldIndex]||fields[0];
-  const input={sourceRevision:host.dataset?.revision,operations:host.operations.slice(0,host.cursor),query:{version:1,...activePointScope(host.workspace,scope==='all'),invert:scope==='selection'?host.invert:false,selection:scope==='selection'?host.selection:null,hiddenClasses:scope==='all'?[]:host.workspace.renderStyle?.hiddenClasses||[]},parameters:{field,bins}};
-  const key=JSON.stringify(input),stale=!!job?.result&&key!==capturedKey,epoch=useRef(0),active=useRef(null),latest=useRef(null);latest.current={host,input,key};
+  const input={sourceRevision:host.dataset?.revision,operations:host.operations,query:{version:1,...activePointScope(host.workspace,scope==='all'),invert:scope==='selection'?host.invert:false,selection:scope==='selection'?host.selection:null,hiddenClasses:scope==='all'?[]:host.workspace.renderStyle?.hiddenClasses||[]},parameters:{field,bins}};
+  const key=JSON.stringify({...input,operations:host.operationKey}),stale=!!job?.result&&key!==capturedKey,epoch=useRef(0),active=useRef(null),latest=useRef(null);latest.current={host,input,key};
   useEffect(()=>{setJob(null);setBusy(false);setCapturedKey('');setFieldIndex(2);setError('');return()=>{epoch.current++;if(active.current)api('/jobs/'+active.current+'/cancel',{}).catch(()=>{});};},[host.dataset?.id]);
   const calculate=async()=>{
-    host.runtime.current?.commitActiveBrush?.();const token=++epoch.current,value=structuredClone(latest.current.input),datasetId=host.dataset.id;setBusy(true);setError('');
+    host.runtime.current?.commitActiveBrush?.();const token=++epoch.current,value=structuredClone(latest.current.input),startKey=latest.current.key,datasetId=host.dataset.id;setBusy(true);setError('');
     try{
       let result=await api(`/datasets/${datasetId}/statistics`,value);active.current=result.id;
       if(token!==epoch.current){await api('/jobs/'+result.id+'/cancel',{});return;}setJob(result);
       while(['running','cancelling'].includes(result.status)){await new Promise(resolve=>setTimeout(resolve,200));if(token!==epoch.current)return;result=await api('/jobs/'+result.id);if(token!==epoch.current)return;setJob(result);}
       if(result.status==='failed')throw Error(result.error);if(result.status!=='succeeded')return;
-      setCapturedKey(JSON.stringify(value));
+      setCapturedKey(startKey);
     }catch(e){if(token===epoch.current)setError(e.message);}finally{if(token===epoch.current)setBusy(false);}
   };
   const selectBins=(start,end)=>{

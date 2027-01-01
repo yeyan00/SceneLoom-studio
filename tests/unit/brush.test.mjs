@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { matchesBrush, validateBrush } from "../../shared/brush.mjs";
-import { edit, brushPreview } from "../../src/pointcloud/worker.js";
+import { edit, brushPreview, strokeHighlights } from "../../src/pointcloud/worker.js";
 import { validateOperation } from "../../shared/edits.mjs";
 import { PointCloudRuntime } from "../../src/pointcloud/runtime.js";
 import * as THREE from "three";
@@ -36,6 +36,34 @@ test("brush swept coverage is circular in pixels, continuous, depth bounded and 
   assert.ok(matchesBrush(0, 0.08, 0, brush([[500, 250, 20]])));
   assert.throws(() => validateBrush({ ...selection, version: 2 }));
   assert.throws(() => validateBrush(brush([[0, 0, NaN]])));
+});
+test('byte highlights for a live perspective stroke match full replay across depth and eye planes',()=>{
+  const positions=Float32Array.from({length:12000},(_,i)=>Math.sin(i*1.7)*(i%3===2?3:1));
+  const categories=new Uint8Array(positions.length/3),state=edit(positions,categories,[]);
+  const node={positions,categories,checkpoints:[{state}]};
+  const samples=Array.from({length:21},(_,i)=>[200+i*30,250+Math.sin(i)*80,5+i]);
+  for(const n of [1,2,3,14,21,2]){
+    const selection=brush(samples.slice(0,n));selection.matrix=[...matrix];selection.matrix[11]=.75;
+    const preview={selection,invert:false},live=strokeHighlights(node,preview,'perspective');
+    assert.equal(live.byteLength,categories.length);
+    assert.deepEqual(live,edit(positions,categories,[],preview,state).highlights);
+  }
+});
+test('selection-only brush matches full evaluation across joins, filters, inversion and restarts', () => {
+  const positions = Float32Array.from({length: 303}, (_, i) => i % 3 ? 0 : i / 150 - 1);
+  const categories = Uint8Array.from({length: 101}, (_, i) => i % 3);
+  const state = edit(positions, categories, [{...op(brush([[500,250,50]])), type:'delete'}]);
+  const node = {positions, categories, checkpoints: [{state}]};
+  const samples = [[200,250,12],[480,250,60],[800,240,24]];
+  for (const invert of [false,true]) {
+    for (const n of [1,2,3,1,3]) {
+      const preview = {selection:brush(samples.slice(0,n)), invert, hiddenClasses:[1],
+        scope:{center:[0,0,0],half:[.75,1,1],angle:0}};
+      const live = strokeHighlights(node,preview,'stroke');
+      assert.deepEqual(live,edit(positions,categories,[],preview,state).highlights);
+      live.fill(0); // The transferred buffer must not own the cached highlight state.
+    }
+  }
 });
 test("variable radius sweep matches independent dense disk sampling", () => {
   const a = [200, 150, 8],

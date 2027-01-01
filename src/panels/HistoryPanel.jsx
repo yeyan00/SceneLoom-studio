@@ -34,12 +34,12 @@ export function HistoryPanel({
   t,
 }) {
   const timeline = useMemo(
-    () => historyTimeline(history),
-    [history.operations, history.cursor, history.past, history.future],
+    () => visible?historyTimeline(history):{events:[],position:0},
+    [visible,history.operations, history.cursor, history.past, history.future],
   );
   const savedPosition = useMemo(
-    () => savedHistoryPosition(timeline, saved),
-    [timeline, saved],
+    () => visible?savedHistoryPosition(timeline, saved):null,
+    [visible,timeline, saved],
   );
   const viewport = useRef(null),
     drag = useRef(null),

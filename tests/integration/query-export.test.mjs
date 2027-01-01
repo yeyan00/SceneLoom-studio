@@ -38,6 +38,17 @@ test('range exports scan every LOD, freeze effective predicates and preserve exa
     assert.equal(rows[0][headers.indexOf('serial')],'9007199254740996');assert.equal(rows[1][headers.indexOf('serial')],'9007199254740998');
     assert.equal(Number(rows[0][0]),1012345.679);assert.equal(rows[0][headers.indexOf('missing')],'');assert.ok(Math.abs(Number(rows[0][headers.indexOf('s')])-5.001)<1e-8);
     assert.deepEqual(result.query.hiddenClasses,[]);assert.equal(result.classes['42'],2);
+    // This child stores points outside its nominal octree cell. A long edit
+    // list must use the actual point extents, preserving command order.
+    const brush = {kind:'brush',version:1,matrix:section.matrix,viewport:[100,100],samples:[[50,50,5]]};
+    const edits = Array.from({length:18},(_,i)=>({id:'miss'+i,type:'delete',invert:false,
+      selection:{...brush,samples:[[10,10,5]]}}));
+    edits.push({id:'paint',type:'classify',category:42,invert:false,selection:brush}, operations[1]);
+    const longJob=await service.api(route,{...input,operations:edits,cursor:edits.length,
+      file:path.join(service.home,'long.csv'),query:{...query,hiddenClasses:[]}});
+    const longResult=await wait(service,longJob.id);
+    assert.equal(longResult.points,3);
+    assert.equal(longResult.classes['42'],3);
     const exported=path.join(service.home,'range.las');
     const lasJob=await service.api(route,{...input,file:exported,query:{...query,hiddenClasses:[]}});await wait(service,lasJob.id);
     const las=await fs.readFile(exported);assert.equal(las.readBigUInt64LE(247),2n);const at=las.readUInt32LE(96),stride=las.readUInt16LE(105);assert.equal(las.readInt32LE(at),123456790);assert.equal(las.readInt32LE(at+stride),123456792);

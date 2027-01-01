@@ -24,6 +24,21 @@ export function historyReducer(state, action) {
       return state;
   }
 }
+// UI snapshots share immutable command objects. Keep the array for the save
+// marker and only compare serialized payloads for separately restored objects.
+export function editSnapshot(value) {
+  return {
+    operations:value.interaction?value.operations:value.operations.slice(0,value.cursor),
+    cursor:value.cursor, interaction:value.interaction,
+    details:editSignature({...value,operations:[]}),
+  };
+}
+export function sameEditSnapshot(a,b) {
+  if(a===b)return true;
+  if(!a||!b||a.details!==b.details||a.operations.length!==b.operations.length)return false;
+  return a.operations===b.operations||a.operations.every((op,i)=>
+    op===b.operations[i]||JSON.stringify(op)===JSON.stringify(b.operations[i]));
+}
 export function editSignature({
   operations,
   cursor,

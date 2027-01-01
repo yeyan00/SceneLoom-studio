@@ -6,9 +6,13 @@ SceneLoom Studio is a local desktop workspace for editing large point clouds, wo
 
 ![SceneLoom Studio displaying a synthetic point cloud in RGB](docs/images/02-synthetic-rgb.png)
 
+## What's new in v0.1.2
+
+The viewport now starts at one million points, with seven budgets from 200,000 to three million. Search layers by name, isolate a class, or center a brush stroke on the depth of a visible point. With the viewport focused, press **Ctrl+Enter** to apply a finished selection. See the [point cloud guide](docs/point-cloud.md) for details. This release keeps the v0.1.1 project format.
+
 ## Run the portable app
 
-1. Download `SceneLoom-Studio-0.1.1-win-x64.zip` and its SHA-256 file from [Releases](https://github.com/yeyan00/SceneLoom-studio/releases/tag/v0.1.1).
+1. Download `SceneLoom-Studio-0.1.2-win-x64.zip` and its SHA-256 file from [Releases](https://github.com/yeyan00/SceneLoom-studio/releases/tag/v0.1.2).
 2. [Verify and extract](docs/installation.md) the entire archive to a writable folder. Start `SceneLoom.exe`. The app uses Microsoft Edge WebView2.
 3. Choose English or 简体中文, then **Open data**. Try a LAS/LAZ file or an existing Potree 2.0 folder. The first LAS/LAZ import creates an indexed copy.
 

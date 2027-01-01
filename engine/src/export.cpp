@@ -20,14 +20,32 @@ J run_export(Cloud&cloud,const J&req){if(req.at("parameters").contains("batch"))
   // LASzip adds Extra Bytes descriptors, but callers supply the point record length.
   if(extraBytes>65535-36)throw std::runtime_error("Output point record too large");h->point_data_record_length=laszip_U16(36+extraBytes);
   w.check(laszip_request_native_extension(w.handle,1));w.check(laszip_open_writer(w.handle,utf8(output).c_str(),format=="laz"));w.opened=true;laszip_point_struct*p=nullptr;w.check(laszip_get_point_pointer(w.handle,&p));uint64_t written=0,deleted=0;std::array<uint64_t,256>classes{};
-  auto number=[&](Point&pt,std::initializer_list<const char*>names,double fallback){for(auto name:names)if(auto a=cloud.attr(name))return cloud.scalar(pt,*a);return fallback;};
-   J thinning;try{thinning=scan_export_points(cloud,req,query,[&](Point&pt){p->X=le<int32_t>(pt.bytes+cloud.pos);p->Y=le<int32_t>(pt.bytes+cloud.pos+4);p->Z=le<int32_t>(pt.bytes+cloud.pos+8);p->intensity=laszip_U16(std::clamp(number(pt,{"intensity"},0),0.,65535.));p->extended_point_type=1;p->extended_classification=laszip_U8(pt.category);p->classification=pt.category<=31?laszip_U8(pt.category):0;
-    auto returnNumber=int(number(pt,{"return number","returnNumber"},1)),numberOfReturns=int(number(pt,{"number of returns","numberOfReturns"},1));if(returnNumber<0||returnNumber>15||numberOfReturns<0||numberOfReturns>15)throw std::runtime_error("Return fields exceed LAS 1.4 range");p->extended_return_number=laszip_U8(returnNumber);p->extended_number_of_returns=laszip_U8(numberOfReturns);p->return_number=returnNumber<=7?laszip_U8(returnNumber):0;p->number_of_returns=numberOfReturns<=7?laszip_U8(numberOfReturns):0;
-    p->gps_time=number(pt,{"gps-time","gpsTime"},0);p->user_data=laszip_U8(number(pt,{"user data","userData"},0));p->point_source_ID=laszip_U16(number(pt,{"point source id","pointSourceID"},0));double angle=number(pt,{"scan angle rank","scanAngleRank"},0);p->extended_scan_angle=laszip_I16(std::clamp(std::round(angle/.006),-30000.,30000.));
-    if(cloud.attr("scan angle"))p->extended_scan_angle=laszip_I16(number(pt,{"scan angle"},0));
-    auto flags=int(number(pt,{"classification flags"},0));if(flags<0||flags>15)throw std::runtime_error("Invalid classification flags");p->extended_classification_flags=laszip_U8(flags);p->synthetic_flag=flags&1;p->keypoint_flag=(flags>>1)&1;p->withheld_flag=(flags>>2)&1;
-    p->scan_direction_flag=number(pt,{"scan direction flag"},0)!=0;p->edge_of_flight_line=number(pt,{"edge of flight line"},0)!=0;p->extended_scanner_channel=laszip_U8(number(pt,{"scanner channel"},0));
-    if(auto rgb=cloud.attr("rgb")?cloud.attr("rgb"):cloud.attr("rgba"))for(int k=0;k<3;k++)p->rgb[k]=laszip_U16(cloud.scalar(pt,*rgb,k)*(rgb->type=="uint8"?257:1));else for(int k=0;k<3;k++)p->rgb[k]=0;
+  // Attribute layout is constant throughout the scan. Resolve aliases once.
+  auto field=[&](std::initializer_list<const char*> names)->const Attribute*{
+    for(auto name:names)if(auto a=cloud.attr(name))return a;
+    return nullptr;
+  };
+  auto number=[&](Point& pt,const Attribute* a,double fallback){return a?cloud.scalar(pt,*a):fallback;};
+  const auto rgb=field({"rgb","rgba"});
+  const auto intensity=field({"intensity"});
+  const auto returnField=field({"return number","returnNumber"});
+  const auto returnsField=field({"number of returns","numberOfReturns"});
+  const auto gps=field({"gps-time","gpsTime"});
+  const auto user=field({"user data","userData"});
+  const auto sourceId=field({"point source id","pointSourceID"});
+  const auto rank=field({"scan angle rank","scanAngleRank"});
+  const auto scanAngle=field({"scan angle"});
+  const auto classFlags=field({"classification flags"});
+  const auto direction=field({"scan direction flag"});
+  const auto edge=field({"edge of flight line"});
+  const auto channel=field({"scanner channel"});
+   J thinning;try{thinning=scan_export_points(cloud,req,query,[&](Point&pt){p->X=le<int32_t>(pt.bytes+cloud.pos);p->Y=le<int32_t>(pt.bytes+cloud.pos+4);p->Z=le<int32_t>(pt.bytes+cloud.pos+8);p->intensity=laszip_U16(std::clamp(number(pt,intensity,0),0.,65535.));p->extended_point_type=1;p->extended_classification=laszip_U8(pt.category);p->classification=pt.category<=31?laszip_U8(pt.category):0;
+    auto returnNumber=int(number(pt,returnField,1)),numberOfReturns=int(number(pt,returnsField,1));if(returnNumber<0||returnNumber>15||numberOfReturns<0||numberOfReturns>15)throw std::runtime_error("Return fields exceed LAS 1.4 range");p->extended_return_number=laszip_U8(returnNumber);p->extended_number_of_returns=laszip_U8(numberOfReturns);p->return_number=returnNumber<=7?laszip_U8(returnNumber):0;p->number_of_returns=numberOfReturns<=7?laszip_U8(numberOfReturns):0;
+    p->gps_time=number(pt,gps,0);p->user_data=laszip_U8(number(pt,user,0));p->point_source_ID=laszip_U16(number(pt,sourceId,0));double angle=number(pt,rank,0);p->extended_scan_angle=laszip_I16(std::clamp(std::round(angle/.006),-30000.,30000.));
+    if(scanAngle)p->extended_scan_angle=laszip_I16(number(pt,scanAngle,0));
+    auto flags=int(number(pt,classFlags,0));if(flags<0||flags>15)throw std::runtime_error("Invalid classification flags");p->extended_classification_flags=laszip_U8(flags);p->synthetic_flag=flags&1;p->keypoint_flag=(flags>>1)&1;p->withheld_flag=(flags>>2)&1;
+    p->scan_direction_flag=number(pt,direction,0)!=0;p->edge_of_flight_line=number(pt,edge,0)!=0;p->extended_scanner_channel=laszip_U8(number(pt,channel,0));
+    if(rgb)for(int k=0;k<3;k++)p->rgb[k]=laszip_U16(cloud.scalar(pt,*rgb,k)*(rgb->type=="uint8"?257:1));else for(int k=0;k<3;k++)p->rgb[k]=0;
     if(p->num_extra_bytes!=extraBytes)throw std::runtime_error("LASzip extra byte layout mismatch");for(auto&e:extras){auto dest=p->extra_bytes+e.offset;std::memcpy(dest,pt.bytes+e.a->offset+e.element*e.size,e.size);}
     w.check(laszip_write_point(w.handle));w.check(laszip_update_inventory(w.handle));written++;classes.at(pt.category)++;
   });deleted=thinning.at("deletedPoints");w.check(laszip_close_writer(w.handle));w.opened=false;}catch(...){if(w.opened){laszip_close_writer(w.handle);w.opened=false;}std::error_code ec;fs::remove(output,ec);throw;}

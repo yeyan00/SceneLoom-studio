@@ -18,7 +18,7 @@ const executable = path.join(home, "SceneLoom.exe");
 await fs.mkdir(path.join(home, "runtime"), { recursive: true });
 const candidates = [
   "src-tauri/target/x86_64-pc-windows-msvc/release/sceneloom-studio.exe",
-  "release/SceneLoom-Studio-0.1.1-win-x64/SceneLoom.exe",
+  "release/SceneLoom-Studio-0.1.2-win-x64/SceneLoom.exe",
 ];
 let launcher;
 for (const file of candidates)
