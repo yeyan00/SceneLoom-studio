@@ -1,3 +1,5 @@
+import { DesktopDrop } from './components/DesktopDrop.jsx';
+import {useDialogFocus} from './components/useDialogFocus.js';
 import { CloseProjectDialog } from "./panels/CloseProjectDialog.jsx";
 import { HistoryPanel } from "./panels/HistoryPanel.jsx";
 import { PointPropertiesPanel } from "./panels/PointPropertiesPanel.jsx";
@@ -31,6 +33,7 @@ import {
   Check,
   X,
   PanelLeft,
+  Maximize2,
   FileText,
   Languages,
   PanelRight,
@@ -97,7 +100,10 @@ const lasStandard = lasLabelSet().standard;
 function App() {
   const { t, locale, setLocale, format } = useI18n();
   const [workspace, setWorkspace] = useState({ region: null });
-  const history = usePointEditHistory(workspace.renderStyle?.hiddenClasses);
+  const [dataset, setDataset] = useState(null);
+  const [pointDatasets, setPointDatasets] = useState([]);
+  const targetHidden=!!dataset&&pointDatasets.find(layer=>layer.id===dataset.id)?.visible===false;
+  const history = usePointEditHistory(workspace.renderStyle?.hiddenClasses,targetHidden);
   const { selection, setSelection, invert, setInvert } = history;
   const { operations, cursor } = history;
   const activeOperations=useMemo(()=>operations.slice(0,cursor),[operations,cursor]);
@@ -126,12 +132,13 @@ function App() {
         dispatchDock({ type: "open", id: "history" });
     } catch {}
   }, []);
+  const [focused, setFocused] = useState(false);
+  const viewGeneration = useRef(0);
   const [ribbonOpen, setRibbonOpen] = useState(true);
   const [selectionTool, setSelectionTool] = useState("rectangle");
   const [rangeTool,setRangeTool]=useState('section');
   const [settingsTab,setSettingsTab]=useState('storage');
   const [renderViews, setRenderViews] = useState([]);
-  const [pointDatasets, setPointDatasets] = useState([]);
   const [renderSources, setRenderSources] = useState([]);
   const [dataType, setDataType] = useState("auto");
   const [projectFile, setProjectFile] = useState("");
@@ -214,7 +221,13 @@ function App() {
     : dockEntries.at(-1)?.id;
   const rightOpen = !dock.collapsed && dockEntries.length > 0;
   const activeResource = renderViews.find((v) => v.id === activeView);
+  async function releaseViews(retained = [], candidates = renderViews) {
+    const keep = new Set(retained.map(view => view.id));
+    await Promise.all(candidates.filter(view => !keep.has(view.id)).map(view =>
+      api(`/${view.type === 'tiles' ? 'tiles' : 'splats'}/${view.id}/close`, {}).catch(fail)));
+  }
   function activateView(id) {
+    if (id !== activeView) viewGeneration.current++;
     runtime.current?.cancelActiveBrush?.();
     setTool("navigate");
     setActiveView(id);
@@ -241,6 +254,7 @@ function App() {
         {},
       );
       setClosingGaussian(null);
+      setRenderStats(prev => { const next = {...prev}; delete next[id]; return next; });
       setRenderViews((prev) => prev.filter((v) => v.id !== id));
       setVisitedViews((prev) => prev.filter((v) => v !== id));
       setActiveView((current) => (current === id ? "pointcloud" : current));
@@ -248,8 +262,7 @@ function App() {
       fail(e);
     }
   }
-  const [dataset, setDataset] = useState(null),
-    [dialog, setDialog] = useState(null),
+  const [dialog, setDialog] = useState(null),
     [input, setInput] = useState(""),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
@@ -270,6 +283,8 @@ function App() {
     [logOpen, setLogOpen] = useState(false),
     [tools, setTools] = useState([]),
     [selectedTool, setSelectedTool] = useState(null);
+  const dialogRef = useDialogFocus(dialog, () => setDialog(null), busy);
+  const gaussianRef = useDialogFocus(closingGaussian, () => setClosingGaussian(null), busy);
   function setTool(next) {
     runtime.current?.cancelInteraction?.();
     if (['region','section'].includes(next)) setRangeTool(next);
@@ -349,6 +364,7 @@ function App() {
       cursor,
       classes,
       labelSet,
+      workspace.navigationMode,
       workspace.region,
       workspace.section,workspace.sectionStep,workspace.namedSections,
       workspace.measurements,
@@ -363,6 +379,7 @@ function App() {
   const activeDataset = useRef(dataset);
   activeDataset.current = dataset;
   function openDock(panel) {
+    setFocused(false);
     if (panel === "history") setHistoryLayout((p) => ({ ...p, visible: true }));
     if (panel === "point-properties") setPointLayout(p => ({ ...p, visible: true }));
     dispatchDock({ type: "open", id: panel });
@@ -374,6 +391,7 @@ function App() {
     dispatchDock({ type: "close", id: panel });
   }
   function toggleDock(panel) {
+    if (focused) return openDock(panel);
     if (panel === "point-properties" && pointLayout.floating && pointLayout.visible) { closeDock(panel); return; }
     if (
       panel === "history" &&
@@ -423,6 +441,7 @@ function App() {
         stack: e.reason?.stack,
       });
     const onKey = (e) => {
+      if (e.defaultPrevented || e.isComposing || document.querySelector('[role=dialog],[role=menu]')) return;
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyJ") {
         e.preventDefault();
         setLogOpen((value) => !value);
@@ -490,7 +509,7 @@ function App() {
       unlisten;
     import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
       const off = await getCurrentWindow().onCloseRequested((event) => {
-        if (!allowExit.current && exitDirty.current) {
+        if (!allowExit.current && (exitDirty.current || recoveryPending.current || writeInProgress.current)) {
           event.preventDefault();
           closeRequest.current?.();
         }
@@ -509,7 +528,7 @@ function App() {
   }, []);
   useEffect(() => {
     const handler = (e) => {
-      if (!allowExit.current && editDirty.current) {
+      if (!allowExit.current && exitDirty.current) {
         e.preventDefault();
         e.returnValue = "";
       }
@@ -538,7 +557,9 @@ function App() {
   useEffect(() => {
     runtime.current?.setTool(tool);
   }, [tool, dataset?.id]);
-  useEffect(()=>{if(dialog)runtime.current?.cancelInteraction?.();},[dialog]);
+  useEffect(() => {
+    if (dialog || fileMenu || targetHidden || closingApp) runtime.current?.cancelInteraction?.();
+  }, [dialog, fileMenu, targetHidden, closingApp]);
   useEffect(()=>{
     const cancel=()=>runtime.current?.cancelInteraction?.();
     window.addEventListener('sceneloom-about',cancel);
@@ -551,29 +572,45 @@ function App() {
     labelSet,
     workspace,
   });
-  function enqueue(url, value) {
-    const next = persist.current.catch(() => {}).then(() => api(url, value));
-    persist.current = next;
+  // Capture the owner now, but use the revision acknowledged by the preceding write.
+  const editBases = useRef(new Map());
+  const writeInProgress = useRef(false);
+  writeInProgress.current = saving || closeSaving;
+  const recoveryStart = useRef(0);
+  function enqueue(id, action, value) {
+    const owner = editBases.current.get(id);
+    const next = persist.current.then(async () => {
+      if (!owner?.token || owner !== editBases.current.get(id)) throw Error('编辑会话已变化，请重新打开工程');
+      const result = await api(`/datasets/${id}/${action}`, {...value, baseToken:owner.token});
+      owner.token = result.editToken;
+      return result;
+    });
+    // A failed write is reported to its caller. It must not permanently block exit.
+    persist.current = next.catch(() => {});
     return next;
   }
   useEffect(() => {
     clearTimeout(timer.current);
-    if (!dataset) return;
+    if (!dataset || closeSaving || saving) return;
     if (dirty) recoveryPending.current = true;
     if (!recoveryPending.current) return;
+    recoveryStart.current ||= Date.now();
     const value = snapshot();
-    timer.current = setTimeout(
-      () =>
-        enqueue(`/datasets/${dataset.id}/session`, value)
-          .then(() => {
-            if (!dirty) recoveryPending.current = false;
-          })
-          .catch(fail),
-      350,
-    );
+    timer.current = setTimeout(() => {
+      recoveryStart.current = 0;
+      enqueue(dataset.id, 'session', value).then(() => {
+        if (!dirty && activeDataset.current === dataset && currentSignature.current === signature)
+          recoveryPending.current = false;
+      }).catch(fail);
+    }, Math.min(350, Math.max(0, 3000 - (Date.now() - recoveryStart.current))));
     return () => clearTimeout(timer.current);
-  }, [signature, dataset?.id, saved]);
+  }, [signature, dataset, saved, closeSaving, saving]);
   function accept(ds) {
+    viewGeneration.current++;
+    recoveryStart.current = 0;
+    editBases.current.set(ds.id, {token:ds.editToken});
+    if (ds.recovered) inactiveDirty.current.add(ds.id);
+    else inactiveDirty.current.delete(ds.id);
     runtime.current?.cancelInteraction?.();
     setPointInfo(null);
     clearTimeout(timer.current);
@@ -633,22 +670,27 @@ function App() {
     clearTimeout(timer.current);
     const value = snapshot();
     setPointDatasets(prev=>prev.map(item=>item.id===dataset.id?{...item,session:structuredClone(value)}:item));
-    if (sameEditSnapshot(editSnapshot(value), saved)) return;
-    await enqueue(`/datasets/${dataset.id}/session`, value);
+    if (!recoveryPending.current && sameEditSnapshot(editSnapshot(value), saved)) return;
+    await enqueue(dataset.id, 'session', value);
   }
+  const canLoadConversion=useRef(false);
+  canLoadConversion.current=!busy&&!saving&&!dialog&&!closingApp&&!closingGaussian&&!fileMenu;
   const taskManager = useTasks({
     onComplete: async (task) => {
       if (task.toolId === "builtin.potree") {
+        const owner=conversionSources.current.get(task.id);
+        conversionSources.current.delete(task.id);
+        const current=()=>owner && owner.generation===viewGeneration.current && canLoadConversion.current && history.isCurrent() && !document.querySelector('[role=dialog],[role=menu]');
+        const deferred=()=>setNotice('转换完成，当前数据已变化，请从任务中查看成果');
+        if(!current())return deferred();
         const result = await api(`/jobs/${task.id}`);
         if (result.dataset) {
+          if(!current())return deferred();
           await preservePointSession();
+          if(!current())return deferred();
           accept(result.dataset);
-          const source = conversionSources.current.get(task.id);
-          if (source) {
-            await remember(source, "pointcloud");
-            conversionSources.current.delete(task.id);
-          }
           activateView("pointcloud");
+          await remember(owner.source, "pointcloud");
         }
       }
       setNotice(
@@ -657,7 +699,7 @@ function App() {
           : "工具任务已完成",
       );
     },
-    onFailure: (task) => setError(task.error || "任务失败"),
+    onFailure: (task) => {conversionSources.current.delete(task.id);setError(task.error || "任务失败");},
     onError: fail,
   });
   function addRenderResource(view) {
@@ -694,6 +736,11 @@ function App() {
     setDialog("open");
   }
   function clearProject() {
+    viewGeneration.current++;
+    editBases.current.clear();
+    recoveryStart.current = 0;
+    recoveryPending.current = false;
+    setSaved(''); setStats({}); setPointInfo(null); setFocused(false);
     clearTimeout(timer.current);
     setDataset(null);
     setPointDatasets([]);
@@ -719,7 +766,9 @@ function App() {
     )
       return;
     try {
+      setBusy(true);
       await preservePointSession();
+      await releaseViews();
       await workspaceWrites.current;
       clearProject();
       setFileMenu(false);
@@ -730,7 +779,7 @@ function App() {
       });
     } catch (e) {
       fail(e);
-    }
+    } finally { setBusy(false); }
   }
   useEffect(() => {
     api("/recent-work")
@@ -769,6 +818,7 @@ function App() {
     setError("");
     try {
       await preservePointSession();
+      await releaseViews();
       clearProject();
       const ordered = [...previous.resources].sort(
         (a, b) =>
@@ -828,37 +878,37 @@ function App() {
       setBusy(false);
     }
   }
+  const saveDisabled = busy || saving || closeSaving || (!projectFile && !currentReferences.length);
   function requestProjectSave() {
+    if (saveDisabled) return;
+    runtime.current?.commitActiveBrush?.();
     setFileMenu(false);
     if (projectFile) return saveDataProject(projectFile);
-    setProjectDestination("");
-    setDialog("saveProject");
+    setProjectDestination('');
+    setDialog('saveProject');
+  }
+  async function saveCollection(destination) {
+    const result = await api('/project-collection', { path:destination.trim(), resources:currentReferences });
+    setProjectFile(result.path);
+    setSavedReferences(referencesKey(currentReferences));
+    await remember(result.path, 'project', true);
+    return result.path;
   }
   async function saveDataProject(destination = projectDestination) {
-    if (typeof destination !== "string") destination = projectDestination;
-    if (busy || !destination.trim()) return;
+    if (saveDisabled || !destination.trim()) return;
     setBusy(true);
+    setSaving(true);
     try {
-      await preservePointSession();
-      const result = await api("/project-collection", {
-        path: destination.trim(),
-        resources: [
-          ...pointDatasets.map(pointLayerReference),
-          ...renderSources.map((item) => ({
-            type: item.type,
-            path: item.path,
-          })),
-        ],
-      });
-      setProjectFile(result.path);
-      setSavedReferences(referencesKey(currentReferences));
-      await remember(result.path, "project", true);
+      await savePointEdits();
+      await saveCollection(destination);
       setDialog(null);
-      setNotice("项目数据引用已保存，编辑状态由各数据集独立保存");
+      setNotice('项目引用与点云编辑已保存');
     } catch (error) {
+      if (savedCount.current) setNotice('部分点云已保存，项目保存未完成。请检查错误后重试。');
       fail(error);
     } finally {
       setBusy(false);
+      setSaving(false);
     }
   }
   async function open(
@@ -877,11 +927,15 @@ function App() {
         type: selectedType,
       });
       if (result.kind === "project") {
+        const incoming = result.results.flatMap(item => item.view ? [item.view] : []);
         if (
           exitDirty.current &&
           !window.confirm(t("当前编辑将暂存为恢复记录，是否切换项目？"))
-        )
+        ) {
+          await releaseViews(renderViews, incoming);
           return;
+        }
+        await releaseViews(incoming);
         clearProject();
         setProjectFile(result.path);
         setSavedReferences(
@@ -976,21 +1030,41 @@ function App() {
       setBusy(false);
     }
   }
-  async function save() {
-    if (renderViewActive) return;
+  const savedCount = useRef(0);
+  async function savePointEdits() {
+    savedCount.current = 0;
     runtime.current?.commitActiveBrush?.();
-    const owner = dataset;
     clearTimeout(timer.current);
+    recoveryStart.current = 0;
+    const pending = [...inactiveDirty.current].filter(id => id !== dataset?.id);
+    const value = dataset && snapshot();
+    const standalone = !projectFile && currentReferences.length === 1;
+    if (value && (standalone || recoveryPending.current || !sameEditSnapshot(editSnapshot(value), saved))) {
+      await enqueue(dataset.id, 'save', value);
+      savedCount.current++;
+      if (activeDataset.current !== dataset) throw Error('编辑会话已变化，请重新打开工程');
+      const savedValue = editSnapshot(value);
+      if (sameEditSnapshot(currentSignature.current, savedValue)) recoveryPending.current = false;
+      setSaved(savedValue);
+    }
+    for (const id of pending) {
+      // Preserve the snapshot this window left behind, even if a different
+      // window has since reopened the same dataset on the local service.
+      const layer = pointDatasets.find(item => item.id === id);
+      if (!layer?.session) throw Error('编辑会话已变化，请重新打开工程');
+      await enqueue(id, 'save', {...layer.session, sourceRevision:layer.revision});
+      savedCount.current++;
+      inactiveDirty.current.delete(id);
+    }
+  }
+  async function save() {
+    if (saveDisabled) return;
+    if (projectFile || currentReferences.length > 1 || !dataset) return requestProjectSave();
+    setFileMenu(false);
     setBusy(true);
     setSaving(true);
     try {
-      const value = snapshot();
-      await enqueue(`/datasets/${dataset.id}/save`, value);
-      if (activeDataset.current !== owner) return;
-      const savedValue = editSnapshot(value);
-      if (sameEditSnapshot(currentSignature.current, savedValue))
-        recoveryPending.current = false;
-      setSaved(savedValue);
+      await savePointEdits();
       setNotice("工程已保存");
     } catch (e) {
       fail(e);
@@ -1024,9 +1098,21 @@ function App() {
       setClosingApp(true);
     } else {
       try {
+        // Undo followed by a quick exit may still have a dirty recovery on disk.
+        if (recoveryPending.current) {
+          setCloseSaving(true);
+          try {
+            await preservePointSession();
+          } catch (error) {
+            // The current edit matches its save point. Never clear a newer recovery.
+            if (error.code !== 'EDIT_CONFLICT') throw error;
+          }
+        }
         await finishClose();
       } catch (e) {
         fail(e);
+      } finally {
+        setCloseSaving(false);
       }
     }
   }
@@ -1035,30 +1121,13 @@ function App() {
     if (closeSaving) return;
     setCloseSaving(true);
     try {
-      clearTimeout(timer.current);
-      runtime.current?.commitActiveBrush?.();
-      if (dataset) {
-        const value = snapshot();
-        await enqueue(`/datasets/${dataset.id}/save`, value);
-        setSaved(editSnapshot(value));
-      }
-      for (const id of inactiveDirty.current) {
-        if (id === dataset?.id) continue;
-        const value = await api(`/datasets/${id}/session`);
-        await enqueue(`/datasets/${id}/save`, value);
-      }
+      await savePointEdits();
       if (projectFile || currentReferences.length > 1) {
-        const result = await api("/project-collection", {
-          path: projectFile || closeDestination.trim(),
-          resources: currentReferences,
-        });
-        setProjectFile(result.path);
-        setSavedReferences(referencesKey(currentReferences));
-        await remember(result.path, "project", true);
+        const path = await saveCollection(projectFile || closeDestination);
         await changeRecent({
           action: "workspace",
           resources: currentReferences,
-          projectFile: result.path,
+          projectFile: path,
           activePath: renderViewActive
             ? activeResource?.path
             : dataset?.projectPath,
@@ -1067,6 +1136,7 @@ function App() {
       inactiveDirty.current.clear();
       await finishClose();
     } catch (e) {
+      if (savedCount.current) setNotice('部分点云已保存，项目保存未完成。请检查错误后重试。');
       fail(e);
     } finally {
       setCloseSaving(false);
@@ -1078,9 +1148,17 @@ function App() {
     clearTimeout(timer.current);
     runtime.current?.cancelActiveBrush?.();
     try {
-      await persist.current.catch(() => {});
-      for (const item of pointDatasets.filter((item) => !item.unavailable))
-        await enqueue(`/datasets/${item.id}/discard`, {});
+      await persist.current;
+      for (const item of pointDatasets) {
+        if (item.unavailable || (!inactiveDirty.current.has(item.id) && !(item.id === dataset?.id && recoveryPending.current))) continue;
+        try {
+          await enqueue(item.id, 'discard', {});
+        } catch (error) {
+          // The user explicitly abandoned this window's edits. A newer
+          // recovery belongs to another window and must stay untouched.
+          if (error.code !== 'EDIT_CONFLICT') throw error;
+        }
+      }
       if (projectFile) {
         await workspaceWrites.current;
         const result = await api("/open", {
@@ -1090,7 +1168,7 @@ function App() {
         const resources = [
           ...result.results.map((item) =>
             item.dataset
-              ? { type: "pointcloud", path: item.dataset.projectPath }
+              ? { ...pointLayerReference(item.dataset), ...item.display }
               : { type: item.view.type, path: item.view.path },
           ),
           ...result.unavailable,
@@ -1112,9 +1190,10 @@ function App() {
   async function startConversion() {
     setBusy(true);
     try {
+      const generation = viewGeneration.current;
       const result = await api("/convert", { source: conversion.source });
-      if (result.id)
-        conversionSources.current.set(result.id, conversion.source);
+      if (result.id && !result.dataset)
+        conversionSources.current.set(result.id, {source:conversion.source, generation});
       if (result.dataset) {
         accept(result.dataset);
         await remember(conversion.source, "pointcloud");
@@ -1169,10 +1248,13 @@ function App() {
       const editable = e.target.closest?.(
         "input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]",
       );
-      if (document.querySelector("[role=dialog],[role=menu]")) return;
+      if (e.defaultPrevented || e.isComposing || document.querySelector("[role=dialog],[role=menu]")) return;
+      if(e.code==='F8'&&!editable&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.repeat){
+        e.preventDefault();toggleFocus();return;
+      }
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") {
         e.preventDefault();
-        if (dataset && !busy && !renderViewActive) save();
+        if(!e.repeat)save();
         return;
       }
       if (editable) return;
@@ -1187,18 +1269,14 @@ function App() {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [
-    dataset,
-    operations,
-    cursor,
-    classes,
-    workspace,
-    busy,
-    renderViewActive,
-    selection,
-    history.canUndo,
-    history.canRedo,
-  ]);
+  });
+  function toggleFocus(){
+    runtime.current?.cancelInteraction?.();
+    setFocused(value=>!value);
+  }
+  function toggleProjectPanel(){
+    setLeftOpen(focused||!leftOpen);setFocused(false);
+  }
   const tabs = [
     ["project", t("工程")],
     ["edit", t("点云编辑")],
@@ -1208,7 +1286,7 @@ function App() {
   const PluginRibbon = studioPlugins.find((p) => p.id === tab)?.Ribbon;
   const pointInput={excludedClasses:history.excludedClasses,dataset,operations:activeOperations,operationKey,workspace,runtime};
   const csf = useCsf({ ...pointInput, labelSet, history, setMode, setTool });
-  const denoise=useDenoise({...pointInput,history,selection,invert,category,labelSet,setMode,setTool});
+  const denoise=useDenoise({...pointInput,history,selection,invert,category,labelSet,setMode,setTool,active:!renderViewActive});
   const pointStatistics=usePointStatistics({...pointInput,history,selection,invert});
   const pointRaster=usePointRaster({...pointInput,selection,invert,onStarted:job=>{taskManager.track(job);setDialog(null);openDock('tasks');}});
   function configureBuiltin(action) {
@@ -1226,7 +1304,7 @@ function App() {
       <div className="ribbon-actions ribbon-stack">
         <Button
           icon={Save}
-          disabled={!dataset || busy || saving}
+          disabled={saveDisabled}
           onClick={save}
           title={t("保存当前状态、待应用选区和撤销重做历史")}
         >
@@ -1240,6 +1318,7 @@ function App() {
           {t("导出编辑点云")}
         </Button>
       </div>
+      <small className="group-caption">{t("工程文件")}</small>
     </div>
   );
   return (
@@ -1267,10 +1346,17 @@ function App() {
       }}
     >
       <div
-        className={`app ${leftOpen ? "show-left" : ""} ${rightOpen ? "show-right" : ""} ${ribbonOpen ? "" : "ribbon-collapsed"}`}
+        className={`app ${leftOpen&&!focused ? "show-left" : ""} ${rightOpen&&!focused ? "show-right" : ""} ${ribbonOpen ? "" : "ribbon-collapsed"}`}
       >
+        {desktop && <DesktopDrop t={t} onPath={path => open(path, 'auto')} onNotice={setNotice}
+          blocked={busy || saving || closeSaving || closingApp || closingGaussian || dialog || fileMenu || allowExit.current} />}
         <nav className="tabs">
-          <div className="file-menu">
+          <div className="file-menu" onKeyDown={e=>{
+            if(fileMenu&&e.key==='Escape'){
+              e.preventDefault();e.stopPropagation();setFileMenu(false);
+              e.currentTarget.firstElementChild.focus();
+            }
+          }}>
             <button
               aria-expanded={fileMenu}
               onClick={() => setFileMenu(!fileMenu)}
@@ -1281,16 +1367,27 @@ function App() {
               <>
                 <button
                   className="file-menu-backdrop"
+                  tabIndex={-1}
                   aria-label={t("关闭文件菜单")}
                   onClick={() => setFileMenu(false)}
                 />
                 <div
                   className="file-menu-content"
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") setFileMenu(false);
+                  role="menu" aria-label={t('文件')}
+                  onKeyDown={event=>{
+                    const items=[...event.currentTarget.querySelectorAll('button:not(:disabled)')].filter(item=>item.getClientRects().length);
+                    const index=items.indexOf(event.target);
+                    if(event.key==='Tab'){
+                      if(index===(event.shiftKey?0:items.length-1))setFileMenu(false);
+                      return;
+                    }
+                    if(!items.length||!['ArrowDown','ArrowUp','Home','End'].includes(event.key))return;
+                    event.preventDefault();
+                    const next=event.key==='Home'?0:event.key==='End'?items.length-1:(index+(event.key==='ArrowDown'?1:-1)+items.length)%items.length;
+                    items[next].focus();
                   }}
                 >
-                  <button disabled={busy || saving} onClick={newProject}>
+                  <button autoFocus disabled={busy || saving} onClick={newProject}>
                     {t("新建项目")}
                   </button>
                   <button disabled={busy} onClick={() => chooseOpen("project")}>
@@ -1299,7 +1396,7 @@ function App() {
                   <button disabled={busy} onClick={() => chooseOpen()}>
                     {t("打开数据")}
                   </button>
-                  <button disabled={busy} onClick={requestProjectSave}>
+                  <button disabled={saveDisabled} onClick={requestProjectSave}>
                     {t("保存项目")}
                   </button>
                   <button disabled={busy || saving} onClick={requestClose}>
@@ -1364,7 +1461,7 @@ function App() {
             </button>
             <button
               title={t("保存工程")}
-              disabled={!dataset || busy || renderViewActive}
+              disabled={saveDisabled}
               onClick={save}
             >
               <Save size={16} />
@@ -1387,18 +1484,19 @@ function App() {
             </span>
           </span>
           <div className="layout-controls">
+            <button title={`${t('专注模式')} (F8)`} aria-label={t('专注模式')} aria-pressed={focused} aria-keyshortcuts="F8" onClick={toggleFocus}><Maximize2 size={15}/></button>
             <button
               title={t("显示工程面板")}
               aria-label={t("显示工程面板")}
-              aria-expanded={leftOpen}
-              onClick={() => setLeftOpen(!leftOpen)}
+              aria-expanded={leftOpen&&!focused}
+              onClick={toggleProjectPanel}
             >
               <PanelLeft size={15} />
             </button>
             <button
               title={t("显示属性面板")}
               aria-label={t("显示属性面板")}
-              aria-expanded={rightOpen && dockTab === "properties"}
+              aria-expanded={!focused && rightOpen && dockTab === "properties"}
               onClick={() => toggleDock("properties")}
             >
               <PanelRight size={15} />
@@ -1417,7 +1515,7 @@ function App() {
             </button>
           </div>
         </nav>
-        <section className="ribbon">
+        <section className="ribbon" data-tab={tab}>
           {tab === "project" && (
             <div className="ribbon-group">
               <div className="ribbon-actions">
@@ -1431,7 +1529,7 @@ function App() {
                 <div className="ribbon-stack">
                   <Button
                     icon={Save}
-                    disabled={!dataset || busy || renderViewActive}
+                    disabled={saveDisabled}
                     onClick={save}
                   >
                     {t("保存工程")}
@@ -1466,11 +1564,11 @@ function App() {
                     ? dockTab
                     : null
               }
-              leftOpen={leftOpen}
+              leftOpen={leftOpen&&!focused}
               logOpen={logOpen}
               renderViewActive={renderViewActive}
               t={t}
-              onProject={() => setLeftOpen(!leftOpen)}
+              onProject={toggleProjectPanel}
               onPanel={toggleDock}
               onLogs={() => (logOpen ? setLogOpen(false) : openLogs())}
             />
@@ -1604,6 +1702,7 @@ function App() {
                   <Button
                     large
                     icon={Tags}
+                    title={t("管理标签集")}
                     onClick={() => {
                       runtime.current?.cancelActiveBrush?.();
                       setDialog("labels");
@@ -1612,6 +1711,7 @@ function App() {
                     {t("管理标签集")}
                   </Button>
                 </div>
+                <small className="group-caption">{t('标签')}</small>
               </div>
               <div className="ribbon-group">
                 <div className="ribbon-actions">
@@ -1670,6 +1770,7 @@ function App() {
                     options={[{value:'region',label:t('局部截取'),icon:Crop},{value:'section',label:t('剖面'),icon:Columns2}]}
                     onSelect={startRange}/>
                 </div>
+                <small className="group-caption">{t('选择工具')}</small>
               </div>
               <div className="ribbon-group">
                 <div className="ribbon-actions">
@@ -1697,7 +1798,7 @@ function App() {
                     </Button>
                     <Button
                       icon={Scan}
-                      disabled={!selection}
+                      disabled={!selection || targetHidden}
                       className={invert ? "selected" : ""}
                       onClick={() => setInvert(!invert)}
                     >
@@ -1705,6 +1806,7 @@ function App() {
                     </Button>
                   </div>
                 </div>
+                <small className="group-caption">{t('选区操作')}</small>
               </div>
               <div className="ribbon-group">
                 <div className="ribbon-actions">
@@ -1740,15 +1842,16 @@ function App() {
                     </span>
                   </button>
                 </div>
+                <small className="group-caption">{t('点云分类')}</small>
               </div>
-              <div className="ribbon-group">
+              <div className="ribbon-group processing-tools">
                 <div className="ribbon-actions ribbon-stack">
-                  <span>{t('自动分类')}</span>
                   <Button icon={Scan} disabled={!dataset} onClick={() => configureBuiltin('csf')}>{t('提取地面点（CSF）')}</Button>
                   <Button icon={Scan} disabled={!dataset} onClick={()=>{runtime.current?.cancelActiveBrush?.();openDock('denoise');}}>{t('点云去噪')}</Button>
                   <Button icon={ClipboardList} disabled={!dataset} onClick={()=>{runtime.current?.cancelActiveBrush?.();openDock('statistics');}}>{t('属性统计')}</Button>
                   <Button icon={Scan} disabled={!dataset} onClick={()=>{runtime.current?.cancelActiveBrush?.();openDock('raster');}}>{t('点云栅格化')}</Button>
                 </div>
+                <small className="group-caption">{t('点云处理')}</small>
               </div>
               <div className="ribbon-group">
                 <div className="ribbon-actions ribbon-stack">
@@ -1769,6 +1872,7 @@ function App() {
                     {t("重做")}
                   </Button>
                 </div>
+                <small className="group-caption">{t('编辑历史')}</small>
               </div>
               {pointProjectActions}
             </>
@@ -1855,6 +1959,8 @@ function App() {
                   active={!renderViewActive}
                   dataset={dataset}
                   pointLayers={pointDatasets}
+                  targetHidden={targetHidden}
+                  onShowTarget={() => setPointDatasets(prev => prev.map(item => item.id === dataset.id ? {...item, visible:true} : item))}
                   rangeTool={rangeTool}
                   runtime={runtime}
                   tool={tool}
@@ -1909,7 +2015,7 @@ function App() {
                     <small>SCENELOOM STUDIO</small>
                     <h1>{t("让空间数据，成为可探索的世界")}</h1>
                     <p>
-                      {t("打开点云、3DGS、3D Tiles 或项目文件")}
+                      {desktop ? t('将工程、数据文件或文件夹拖到窗口即可打开') : t("打开点云、3DGS、3D Tiles 或项目文件")}
                       <br />
                       {t("在同一项目中管理多份数据，按数据类型浏览与编辑。")}
                     </p>
@@ -2078,7 +2184,7 @@ function App() {
                     {dataset
                       ? saving
                         ? t("保存中")
-                        : dirty
+                        : dirty || projectDirty || inactiveDirty.current.size > 0
                           ? t("尚未保存")
                           : t("已保存")
                       : "—"}
@@ -2254,7 +2360,7 @@ function App() {
                 ? `3D Tiles · ${renderStats[activeView]?.loaded || 0}`
                 : `3DGS · ${format(renderStats[activeView]?.count || activeResource.count)} Gaussians`
               : dataset
-                ? t("可见 {0} / {1} 点", {
+                ? (selection && !targetHidden ? t('预览选中 {0} 点', {0: stats.settled ? format(stats.selected || 0) : '…'}) + ' · ' : '') + t("可见 {0} / {1} 点", {
                     0: format(stats.visible),
                     1: format(stats.source),
                   })
@@ -2293,6 +2399,7 @@ function App() {
               className="modal"
               role="dialog"
               aria-modal="true"
+              ref={gaussianRef} tabIndex={-1}
               aria-label={t("关闭 GS 视图")}
             >
               <h2>{t("关闭 GS 视图")}</h2>
@@ -2328,12 +2435,13 @@ function App() {
             <section
               role="dialog"
               aria-modal="true"
+              ref={dialogRef} tabIndex={-1} aria-labelledby="main-dialog-title"
               className={
                 "modal " + (dialog === "labels" ? "label-set-modal" : "")
               }
             >
               <div className="modal-title">
-                <h2>
+                <h2 id="main-dialog-title">
                   {
                     {
                       open: t("打开空间数据"),
@@ -2352,6 +2460,7 @@ function App() {
                   }
                 </h2>
                 <button
+                  disabled={busy}
                   aria-label={t("关闭对话框")}
                   onClick={() => setDialog(null)}
                 >
@@ -2360,6 +2469,7 @@ function App() {
               </div>
               {dialog === "exportPointCloud" && dataset && (
                 <ExportPointCloudDialog
+                  busy={busy} setBusy={setBusy}
                   key={dataset.id}
                   dataset={dataset}
                   snapshot={snapshot}
@@ -2412,10 +2522,7 @@ function App() {
                   onPrepare={async (selected) => {
                     if (dataset && selected.includes(dataset.projectPath)) {
                       clearTimeout(timer.current);
-                      await enqueue(
-                        `/datasets/${dataset.id}/session`,
-                        snapshot(),
-                      );
+                      await enqueue(dataset.id, 'session', snapshot());
                     }
                   }}
                 />
@@ -2451,7 +2558,7 @@ function App() {
                 <>
                   <p>
                     {t(
-                      "保存点云、3DGS 和 3D Tiles 的数据引用，重新打开项目可恢复数据列表。",
+                      "保存图层引用和显隐，并将各点云编辑、待应用选区和历史保存到对应工程。另存项目仍共享点云工程。",
                     )}
                   </p>
                   <label>
@@ -2493,7 +2600,7 @@ function App() {
                     <button
                       className="primary"
                       disabled={busy || !projectDestination.trim()}
-                      onClick={saveDataProject}
+                      onClick={() => saveDataProject()}
                     >
                       {t("保存")}
                     </button>

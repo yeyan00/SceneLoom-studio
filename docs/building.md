@@ -27,7 +27,16 @@ npm.cmd run test:e2e
 ```powershell
 npm.cmd run build:portable -- --zip
 node tests/desktop/build-preflight-check.mjs
+node tests/desktop/startup-check.mjs
+node tests/desktop/drop-open-check.mjs
+npm.cmd run test:desktop:close
+npm.cmd run test:desktop:undo-close
+npm.cmd run test:desktop:recovery
 node tests/desktop/portable-check.mjs --zip
 ```
 
 The build stages a folder, ZIP and SHA-256 file under `release/`. Omit `--zip` to build just the folder. Close any running copy from that folder before rebuilding. The desktop test extracts the archive to a separate location, launches WebView2 and exercises the bundled service, converter and processing tools. Test reports go to `test-results/`.
+
+## Local service clients
+
+Starting with v0.1.4, keep the `dataset.editToken` returned by `/api/open` with the snapshot you opened. Send it as `baseToken` on POST requests to `/api/datasets/:id/save`, `/session` and `/discard`. Serialize writes per dataset and use the `editToken` from each successful response for the next write. HTTP 409 with `code: "EDIT_CONFLICT"` means a missing or stale token. Preserve the local edits for review before reopening. Automatically retrying with a freshly fetched token can overwrite another window's work.

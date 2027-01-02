@@ -1,3 +1,4 @@
+import {useDialogFocus} from '../components/useDialogFocus.js';
 import React from "react";
 import { desktop, pickProjectDestination } from "../desktop.js";
 
@@ -14,9 +15,11 @@ export function CloseProjectDialog({
   onCancel,
   onError,
 }) {
+  const ref = useDialogFocus(true, onCancel, busy);
   return (
     <div className="modal-backdrop">
       <section
+        ref={ref} tabIndex={-1}
         className="modal"
         role="dialog"
         aria-modal="true"

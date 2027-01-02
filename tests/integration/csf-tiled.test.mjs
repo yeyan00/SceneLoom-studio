@@ -148,7 +148,7 @@ test('automatic tiled CSF publishes the existing classification asset and replay
     const { command } = await service.api(route + '/apply', input);
     assert.equal(command.pointLabels.labelCount, 2); assert.equal(command.algorithm.parameters.tileSize, 16);
     const state = { ...ds.session, sourceRevision: ds.revision, operations: [command], cursor: 1 };
-    await service.api(`/datasets/${ds.id}/save`, state);
+    await service.api(`/datasets/${ds.id}/save`, { ...state, baseToken:ds.editToken });
     const reopened = (await service.api('/open', { path: ds.projectPath })).dataset;
     assert.equal(reopened.session.operations[0].pointLabels.assetId, command.pointLabels.assetId);
     const file = path.join(service.home, 'tiled.las');

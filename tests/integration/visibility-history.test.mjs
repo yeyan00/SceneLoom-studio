@@ -35,7 +35,8 @@ test('seeded visibility cycles: independent per-point oracle, incremental replay
   let seed=0x51c17,protectedHits=0,base=null,offset=0;
   const pick=n=>{seed=(Math.imul(1664525,seed)+1013904223)>>>0;return Math.floor(seed*n/4294967296);};
   const box=(x,y,w,h)=>({center:[x,y,15],half:[w,h,25],angle:0});
-  const snapshot=(operations,cursor=operations.length)=>({operations,cursor,sourceRevision:ds.revision});
+  let baseToken=ds.editToken;
+  const snapshot=(operations,cursor=operations.length)=>({baseToken,operations,cursor,sourceRevision:ds.revision});
   const verify=(state,label)=>{
     for(const [i,p] of expected.entries()){
       assert.equal(state.effective[i],p.c,`${label} class ${i}`);
@@ -80,8 +81,9 @@ test('seeded visibility cycles: independent per-point oracle, incremental replay
       await service.api(route+'/session',snapshot([...ops,abandoned],ops.length));
       const recovered=await open();assert.equal(recovered.recovered,true);
       assert.equal(recovered.session.cursor,ops.length);assert.equal(recovered.session.operations.at(-1).id,abandoned.id);
+      baseToken=recovered.editToken;
       await service.api(route+'/save',snapshot(ops));
-      const reopened=await open();assert.ok(!reopened.recovered);
+      const reopened=await open();assert.ok(!reopened.recovered);baseToken=reopened.editToken;
       assert.deepEqual(reopened.session.operations,ops);
       verify(edit(xyz,categories,reopened.session.operations),'cold '+n);
     }

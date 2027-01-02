@@ -220,6 +220,10 @@ try {
   );
   await native.ribbon("撤销").click();
   assert.equal(await native.selected(), selected);
+  await native.page.waitForFunction(async id => {
+    const session = await (await fetch(`/api/datasets/${id}/session`)).json();
+    return session.cursor === 0 && !!session.interaction?.selection;
+  }, recovered.id);
   await native.ribbon("重做").click();
   await native.page.waitForFunction(
     () =>
@@ -227,6 +231,33 @@ try {
       "已保存",
   );
   requestClose();
+  await ended();
+  await launch();
+  const clean = (await native.api('/open', {path:source})).dataset;
+  assert.equal(clean.recovered, false, 'Closing immediately after redo revived the undone state');
+  assert.equal(clean.session.cursor, 1);
+  // Another writer owns the latest recovery. Neither Save nor Discard in
+  // this window may replace it. Explicit discard must still allow exit.
+  const external = await native.api(`/datasets/${clean.id}/session`, {
+    ...clean.session, baseToken:clean.editToken,
+    workspace:{...clean.session.workspace, navigationMode:'local'},
+  });
+  await native.ribbon('撤销').click();
+  requestClose();
+  dialog = native.page.getByRole('dialog', {name:'保存工程后关闭'});
+  await dialog.getByRole('button', {name:'保存并关闭'}).click();
+  await native.page.locator('.error').filter({hasText:'其他会话'}).waitFor();
+  assert.equal(native.child.exitCode, null);
+  await dialog.getByRole('button', {name:'放弃修改并关闭'}).click();
+  await ended();
+  await launch();
+  const latest = (await native.api('/open', {path:source})).dataset;
+  assert.equal(latest.recovered, true);
+  assert.equal(latest.session.workspace.navigationMode, 'local');
+  assert.equal(latest.session.cursor, 1);
+  assert.ok(latest.editToken === external.editToken || latest.session.updatedAt >= external.updatedAt);
+  requestClose();
+  await native.page.getByRole('button', {name:'放弃修改并关闭'}).click();
   await ended();
   console.log(
     JSON.stringify({
@@ -236,6 +267,8 @@ try {
       savedSelectionClosesWithoutPrompt: true,
       discardRestoresSavePoint: true,
       savedHistoryUndoRedo: true,
+      quickCloseAfterRedo: true,
+      staleWindowExitPreservesNewerRecovery: true,
       artifacts: home,
     }),
   );

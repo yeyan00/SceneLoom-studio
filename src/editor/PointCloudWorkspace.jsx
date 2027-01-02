@@ -33,6 +33,7 @@ export function PointCloudWorkspace({
   active = true,
   dataset,
   pointLayers=[],
+  targetHidden = false, onShowTarget,
   rangeTool='section',
   runtime,
   tool,
@@ -102,11 +103,12 @@ export function PointCloudWorkspace({
         : section ? workspace.single ? ['main'] : ['main','top','section','side'] : quad
         ? ['main','top','front','side']
               : ["main"];
+  const [navigationNotice,setNavigationNotice]=useState('');
   const selectionContext = useRef({ id: dataset.id, region });
   const exclusionKey = JSON.stringify(excludedClasses || []);
   const restoringRange=useRef(false);
   const brush = useBrush({
-    active,
+    active: active && !targetHidden,
     datasetId:dataset.id,
     tool,
     setTool,
@@ -153,7 +155,7 @@ export function PointCloudWorkspace({
     active,
     measuring,
     selection,
-    applySelection: onApplyClassification,
+    applySelection: targetHidden || excludedClasses?.length === 256 ? null : onApplyClassification,
     drawing: brush.drawing,
     startRange,
     finishPolygon: () => {
@@ -184,6 +186,7 @@ export function PointCloudWorkspace({
     );
     let cancelled = false;
     engine.setMode(latest.current.mode);
+    engine.setNavigationMode(latest.current.workspace.navigationMode);
     engine.setRenderStyle(latest.current.workspace.renderStyle);
     engine.edlEnabled = latest.current.edl;
     engine.budget = latest.current.budget;
@@ -300,6 +303,7 @@ export function PointCloudWorkspace({
     };
   }, [dataset.id]);
   useEffect(()=>{setAttributeSelect(false);},[dataset.id]);
+  useEffect(()=>{runtime.current?.setNavigationMode(workspace.navigationMode);setNavigationNotice('');},[workspace.navigationMode,dataset.id]);
   useEffect(()=>{if(!active){runtime.current?.cancelInteraction?.();setNavigating(false);}},[active]);
   useEffect(() => {
     requestAnimationFrame(() => {
@@ -326,7 +330,7 @@ export function PointCloudWorkspace({
             ['rectangle','polygon','brush'].includes(k.tool) && e.target.matches?.('.selection-overlay') &&
             !gesture.current && !rangeDraft.current && !k.drawing()) {
           e.preventDefault();
-          k.applySelection();
+          k.applySelection?.();
         }
         return;
       }
@@ -683,7 +687,7 @@ export function PointCloudWorkspace({
           >
             {selectionTargetLabel || `${category} · ${targetCategoryName}`}
           </button>
-          <button className="primary" disabled={excludedClasses?.length===256} onClick={onApplyClassification}
+          <button className="primary" disabled={targetHidden || excludedClasses?.length===256} onClick={onApplyClassification}
             aria-label={t(selectionActionLabel)}
             title={`${t(selectionActionLabel)} · Ctrl+Enter`} aria-keyshortcuts="Control+Enter Meta+Enter">
             {selectionTargetLabel?t(selectionActionLabel):t('应用')}
@@ -1015,7 +1019,8 @@ export function PointCloudWorkspace({
         }
         t={t}
       />
-      {pointLayers.length>1&&<div className="cloud-layer-status" role="status"><strong>{t('正在编辑：{0}',{0:dataset.metadata.name})}</strong><span>{t('参考点云仅显示，拾取和编辑只作用于当前目标')}</span><button onClick={()=>runtime.current?.fitScene()}>{t('适应可见点云')}</button><span>{t('叠加要求点云已对齐且坐标框架一致；不执行坐标转换或配准。')}</span></div>}
+      {targetHidden?<div className="cloud-layer-status" role="status"><strong>{t('编辑目标已隐藏，请先显示点云')} · {dataset.metadata.name}</strong><button onClick={onShowTarget}>{t('显示编辑目标')}</button></div>:
+        pointLayers.length>1&&<div className="cloud-layer-status" role="status" title={t('叠加要求点云已对齐且坐标框架一致；不执行坐标转换或配准。')}><strong>{t('正在编辑：{0}',{0:dataset.metadata.name})}</strong><span>{t('参考点云仅显示，拾取和编辑只作用于当前目标')}</span><button onClick={()=>runtime.current?.fitScene()}>{t('适应可见点云')}</button></div>}
       {attributeSelect&&<AttributeSelectPanel dataset={dataset} section={section} region={region} selection={selection} setSelection={setSelection} onError={onError} onClose={()=>setAttributeSelect(false)} t={t}/>}
       <div className="viewport multi-workspace" data-testid="viewport">
         <div ref={host} className="canvas-host" />
@@ -1028,6 +1033,20 @@ export function PointCloudWorkspace({
               }}
               data-testid={"view-" + id}
               className="view-cell"
+              onDragStartCapture={event=>event.preventDefault()}
+              onPointerDown={event=>{
+                if(event.target.closest('button,input,select,textarea')||!(tool==='navigate'||navigating))return;
+                // OrbitControls captures pointers on this div. Without cancelling
+                // the browser default, selected HUD text can start HTML dragging
+                // and issue pointercancel after just a few pixels of rotation.
+                event.preventDefault();window.getSelection()?.removeAllRanges();
+              }}
+              onDoubleClick={event=>{
+                if(id!=='main'||tool!=='navigate'||workspace.navigationMode!=='local'||event.target.closest('button,input,select,textarea'))return;
+                const box=event.currentTarget.getBoundingClientRect();
+                const hit=runtime.current?.focusOrbit([(event.clientX-box.left)/box.width*2-1,1-(event.clientY-box.top)/box.height*2]);
+                setNavigationNotice(hit?'已设置局部旋转中心':'未命中可见点，请双击点云上的位置');
+              }}
               style={{ display: visibleIds.includes(id) ? "block" : "none", order:visibleIds.indexOf(id) }}
             >
               <div
@@ -1036,6 +1055,7 @@ export function PointCloudWorkspace({
               >
                 <span>{t(label)}</span>
                 <div>
+                  {id==='main'&&<label className="navigation-mode-label">{t('浏览模式')}<select aria-label={t('点云浏览模式')} value={workspace.navigationMode||'orbit'} onChange={event=>{const navigationMode=event.target.value;setWorkspace(previous=>({...previous,navigationMode}));}}><option value="orbit">{t('整体环绕')}</option><option value="local">{t('局部环绕')}</option></select></label>}
                   {id !== "main" && id!=='section' && (
                     <button
                       aria-label={t("切换方向锁定") + " " + t(label)}
@@ -1089,6 +1109,7 @@ export function PointCloudWorkspace({
                 className={
                   "selection-overlay " +
                   (tool === "navigate" ||
+                  (targetHidden && ['rectangle','polygon','brush'].includes(tool)) ||
                   (tool === "region" && id !== "main") ||
                   navigating ||
                    (tool === "brush" && (brush.navigating || !['main','section'].includes(id)))
@@ -1136,7 +1157,7 @@ export function PointCloudWorkspace({
               </svg>
               {measuring.overlay(id)}
               {id==='section'&&section&&visibleIds.includes(id)&&<SectionAxes runtime={runtime} section={section} t={t}/>}
-              {tool === "brush" && ['main','section'].includes(id) && !brush.navigating && (
+              {!targetHidden && tool === "brush" && ['main','section'].includes(id) && !brush.navigating && (
                 <div
                   ref={id==='section'?brush.sectionCursor:brush.cursor}
                   className="brush-cursor"
@@ -1148,6 +1169,7 @@ export function PointCloudWorkspace({
                 />
               )}
               <div className="view-hint">
+                {id==='main'&&tool==='navigate'&&navigationNotice&&<span role="status">{t(navigationNotice)} · </span>}
                 {measuring.type
                   ? t(
                       "拾取可见点 · Enter 或双击完成 · Backspace 回退 · Esc 取消",
@@ -1174,7 +1196,7 @@ export function PointCloudWorkspace({
                             ? t("选区已冻结，可赋类或删除")
                             : t(
                                 id === "main"
-                                  ? "左键旋转 · 右键平移 · 滚轮缩放"
+                                  ? workspace.navigationMode==='local'?'局部环绕：左键旋转 · 右键平移 · 朝鼠标缩放 · 双击点云设置旋转中心':'左键旋转 · 右键平移 · 滚轮缩放'
                                   : "方向锁定时仍可平移缩放",
                               )}
               </div>

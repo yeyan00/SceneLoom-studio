@@ -113,7 +113,7 @@ for (let round = 0; round < 2; round++) {
         ],
       };
       await api(`/datasets/${dataset.id}/save`, {
-        ...dataset.session,
+        ...dataset.session, baseToken: dataset.editToken,
         sourceRevision: dataset.revision,
         operations: [brush, rectangle, rectangle].map((selection, i) => ({
           id: "persisted-" + i,

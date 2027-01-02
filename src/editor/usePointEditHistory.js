@@ -5,7 +5,9 @@ import {
   serializeInteraction,
 } from "../../shared/interaction-history.mjs";
 
-export function usePointEditHistory(hiddenClasses) {
+export function usePointEditHistory(hiddenClasses, targetHidden = false) {
+  const blocked = useRef(targetHidden);
+  blocked.current = targetHidden;
   const [state, setState] = useState({
     operations: [],
     cursor: 0,
@@ -35,8 +37,9 @@ export function usePointEditHistory(hiddenClasses) {
   return {
     ...state,
     excludedClasses,
-    selectionBlocked: !!state.selection && excludedClasses?.length === 256,
-    isCurrent: () => current.current === state,
+    targetHidden,
+    selectionBlocked: targetHidden || (!!state.selection && excludedClasses?.length === 256),
+    isCurrent: () => current.current === state && !blocked.current,
     interaction,
     snapshot: () => ({
       operations: current.current.operations,
@@ -59,9 +62,10 @@ export function usePointEditHistory(hiddenClasses) {
     canUndo: state.past.length > 0 || state.cursor > 0,
     canRedo: state.future.length > 0 || state.cursor < state.operations.length,
     setSelection: (value, options = {}) =>
-      dispatch({ type: "select", value, label: options.label }),
+      (!blocked.current || value == null) && dispatch({ type: "select", value, label: options.label }),
     setInvert: (value) => dispatch({ type: "invert", value }),
     commit: (command, { clearSelection = false } = {}) => {
+      if (blocked.current) throw Error('编辑目标已隐藏，请先显示点云');
       if (command.selection && command.selection === current.current.selection) {
         const excluded = current.current.selectionFilters?.get(command.selection);
         if (excluded?.length) command = { ...command, hiddenClasses: excluded };

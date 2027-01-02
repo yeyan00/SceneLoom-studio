@@ -142,7 +142,7 @@ test("mixed batch packaging survives relocation without source data; originals o
     assert.equal(reopened.dataset.session.cursor, 0);
     assert.equal(reopened.dataset.id, "A");
     await service.api(`/datasets/${reopened.dataset.id}/save`, {
-      ...reopened.dataset.session,
+      ...reopened.dataset.session, baseToken: reopened.dataset.editToken,
       sourceRevision: reopened.dataset.revision,
     });
     const db = new DatabaseSync(

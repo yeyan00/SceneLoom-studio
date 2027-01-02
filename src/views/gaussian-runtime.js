@@ -205,8 +205,10 @@ export class GaussianRuntime {
     return [p.x, p.y, p.z];
   }
   async fit() {
-    if (this.context && !this.disposed)
+    if (this.context && !this.disposed) {
+      await this.context.editor.viewport.setCamera({ azimuth: 0, elevation: 0 });
       await this.context.editor.viewport.focus("scene");
+    }
   }
   async setDisplay(key, value) {
     const names = {

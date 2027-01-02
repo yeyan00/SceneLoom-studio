@@ -41,7 +41,12 @@ try {
     await page.locator('.selection-action-bar').getByRole('button',{name:'放弃选区',exact:true}).click();
     // Temporary navigation cannot remain stuck after a tool or modal transition.
     await page.keyboard.press('r');await page.keyboard.down('Space');await page.keyboard.press('l');check(!(await page.getByTestId('view-main').locator('.selection-overlay').getAttribute('class')).includes('passive'),'temporary navigation stuck after tool switch');await page.keyboard.up('Space');
-    await click(.3,.3);await button('设置').click();await page.getByRole('button',{name:'关闭对话框',exact:true}).click();await emptyDraft();await page.keyboard.press('Enter');check(!await page.locator('.selection-action-bar').count(),'modal committed stale drawing');
+    await click(.3,.3);await button('设置').click();await page.getByRole('button',{name:'关闭对话框',exact:true}).click();await emptyDraft();
+    check(await button('设置').evaluate(el=>el===document.activeElement),'settings trigger did not regain focus');
+    await page.keyboard.press('Enter');await page.getByRole('dialog').waitFor();await page.keyboard.press('Escape');
+    const overlay=page.getByTestId('view-main').locator('.selection-overlay');await overlay.focus();
+    check(await overlay.evaluate(el=>el===document.activeElement),'drawing area did not receive focus');
+    await page.keyboard.press('Enter');check(!await page.locator('.selection-action-bar').count(),'modal committed stale drawing');
     await button('属性选择').click();await page.keyboard.press('r');check(await page.locator('.attribute-select-panel').count()===0,'attribute panel survived tool switch');
     // A cancelled region preview restores its actual rendered boundary, not only React state.
     await button('清除剖面').click();await page.keyboard.press('Shift+C');await click(.3,.5);await click(.7,.5);await click(.5,.65);await settle();const region=await saveScope();check(!!region.region&&!region.section,'section remained active after region');

@@ -27,7 +27,7 @@ test("mixed project references restore multiple datasets, independent point hist
       points.push((await response.json()).dataset);
     }
     const saved = await post(`/datasets/${points[0].id}/session`, {
-      sourceRevision: points[0].revision,
+      baseToken: points[0].editToken, sourceRevision: points[0].revision,
       operations: [],
       cursor: 0,
       workspace: { region: null, maximized: "top", single: true },

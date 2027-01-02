@@ -6,16 +6,16 @@ SceneLoom Studio 是一款在本地运行的三维数据工作台，支持大规
 
 ![使用 RGB 着色查看合成点云](docs/images/02-synthetic-rgb.png)
 
-## v0.1.3 更新
+## v0.1.4 更新
 
-在分类面板沿眼睛图标上下拖动，可批量显示或隐藏类别。**Alt+单击** 可隔离一个类别，再次单击同一图标时按住 Alt 即可恢复。点击色块可修改工程配色。选区操作栏出现时，画布保持原位。
-
-选区创建时或编辑期间隐藏过的类别，重新显示后仅供对照，仍受选区保护。要纳入这些点，请放弃当前选区后重选。若需用旧版打开工程，请先应用或放弃待处理选区并保存。详见[点云使用指南](docs/point-cloud.md#correct-a-classification)。
+- **编辑保护**：隐藏当前编辑点云后，暂停框选、画刷、分类和删除。重新显示后可继续处理原选区。旧窗口无法覆盖较新的点云编辑或清除新的恢复记录。
+- **多数据项目保存**：按 **Ctrl+S** 保存图层显隐、参考亮度和各点云的编辑、待应用选区及历史。各点云和项目文件分别写入，若部分保存失败，请保留窗口并查看错误提示。
+- **浏览与导出**：桌面窗口支持一次拖入一个工程、文件或文件夹。按 **F8** 临时收起或恢复两侧面板。局部环绕模式下，双击可见点可设置旋转中心。导出前可核对点云名称、范围和排除类别数。
 
 ## 启动便携版
 
-1. 在 [v0.1.3 发布页](https://github.com/yeyan00/SceneLoom-studio/releases/tag/v0.1.3) 下载 `SceneLoom-Studio-0.1.3-win-x64.zip` 及其 `.sha256` 校验文件。
-2. 在 PowerShell 中运行 `Get-FileHash .\SceneLoom-Studio-0.1.3-win-x64.zip -Algorithm SHA256`，与校验文件中的哈希值核对。将整个压缩包解压到可写目录，再运行 `SceneLoom.exe`。桌面版需要 Microsoft Edge WebView2。
+1. 在 [v0.1.4 发布页](https://github.com/yeyan00/SceneLoom-studio/releases/tag/v0.1.4) 下载 `SceneLoom-Studio-0.1.4-win-x64.zip` 及其 `.sha256` 校验文件。
+2. 在 PowerShell 中运行 `Get-FileHash .\SceneLoom-Studio-0.1.4-win-x64.zip -Algorithm SHA256`，与校验文件中的哈希值核对。将整个压缩包解压到可写目录，再运行 `SceneLoom.exe`。桌面版需要 Microsoft Edge WebView2。
 3. 点击 **打开数据**，选择 LAS/LAZ 文件或已有的 Potree 2.0 目录。首次转换 LAS/LAZ 会创建索引副本，请预留磁盘空间。界面支持简体中文和英文。
 
 ## 常用工作流程

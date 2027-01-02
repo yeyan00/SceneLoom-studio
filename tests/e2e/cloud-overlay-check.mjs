@@ -23,7 +23,7 @@ try{
     const classification=await publishLabels(assetDataset,result,output);
     await writeFile(path.join(output,'r.mask'),Buffer.alloc(12500,255));const mask=await publishMask(assetDataset,output,[{nodeKey:'r',pointCount:100000}],{});
     const operations=[{id:'same-class',type:'classifyPoints',payloadVersion:1,category:10+i,nonGroundCategory:null,pointLabels:classification},{id:'same-mask',type:'classify',category:12+i,invert:false,selection:{kind:'pointMask',version:1,mask}}];
-    await service.api('/datasets/'+ds.id+'/save',{...ds.session,sourceRevision:ds.revision,operations,cursor:operations.length});
+    await service.api('/datasets/'+ds.id+'/save',{...ds.session, baseToken: ds.editToken,sourceRevision:ds.revision,operations,cursor:operations.length});
   }
   const third=await createPotreeFixture(path.join(service.home,'Cloud C'));const thirdMetadata=JSON.parse(await readFile(path.join(third,'metadata.json'),'utf8'));thirdMetadata.name='Cloud C';await writeFile(path.join(third,'metadata.json'),JSON.stringify(thirdMetadata));
   const destination=path.join(service.home,'overlay.sceneloom.json');browser=createBrowser('cloud-overlay');browser.open(service.url);

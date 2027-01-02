@@ -145,6 +145,9 @@ export class TilesRuntime {
   }
   fit() {
     if (!this.radius) return;
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
     const up = this.camera.up,
       east = new THREE.Vector3(1, 0, 0);
     if (Math.abs(east.dot(up)) > 0.95) east.set(0, 1, 0);
@@ -163,6 +166,7 @@ export class TilesRuntime {
       .multiplyScalar(distance);
     this.controls.target.set(0, 0, 0);
     this.controls.update();
+    this.controls.enableDamping = damping;
     this.saveView();
   }
   setWireframe(value) {

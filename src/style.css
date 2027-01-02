@@ -3,9 +3,11 @@
   gap: 8px;
   margin: 16px 0;
 }
-.pointcloud-export-dialog input {
+.pointcloud-export-dialog input:not([type=checkbox]) {
   width: 100%;
 }
+.pointcloud-export-dialog label:has(input[type=checkbox]) { display:flex;align-items:center; }
+.pointcloud-export-dialog .export-summary {padding:9px 12px;background:#edf5f3;color:#235d57;border-radius:5px;overflow-wrap:anywhere;line-height:1.6;}
 .pointcloud-export-dialog p {
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -326,11 +328,12 @@ input[type="range"] {
 }
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   gap: 5px;
   padding: 0 10px;
-  height: 30px;
+  min-height: 30px;
   background: white;
   border-bottom: 1px solid #dde4e9;
   flex-shrink: 0;
@@ -1442,6 +1445,7 @@ main {
   grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
 }
 .view-cell {
+  user-select: none;
   position: relative;
   overflow: hidden;
   min-width: 0;
@@ -1449,6 +1453,8 @@ main {
   border: 1px solid #344656;
   touch-action: none;
 }
+.cell-heading .navigation-mode-label { display:flex; align-items:center; gap:4px; pointer-events:auto; }
+.cell-heading .navigation-mode-label select { padding:2px 4px; max-width:110px; font-size:11px; color:#d2dee5; background:#273b4b; border:1px solid #486071; }
 .cell-heading {
   position: absolute;
   left: 0;
@@ -1690,7 +1696,8 @@ main {
 .file-menu {
   position: relative;
 }
-.file-menu-backdrop {
+.tabs .file-menu-backdrop {
+  width:100%;height:100%;padding:0;
   position: fixed;
   inset: 0;
   z-index: 90;
@@ -2594,7 +2601,7 @@ footer > span:nth-child(2) {
   height: 25px;
   border-radius: 4px;
 }
-.layout-controls button[aria-expanded="true"] {
+.layout-controls button[aria-pressed=true],.layout-controls button[aria-expanded="true"] {
   color: #277e78;
   background: #edf5f4;
 }
@@ -3292,3 +3299,66 @@ footer > span:nth-child(2) {
 .statistics-histogram button span { display:block; background:var(--accent,#6488d7); min-height:2px; }
 .statistics-panel dd { overflow-wrap:anywhere; }
 .raster-preview { width:256px; max-width:100%; height:auto; image-rendering:pixelated; background:repeating-conic-gradient(#333 0% 25%,#444 0% 50%) 0 / 16px 16px; }
+
+.tabs > button { white-space: nowrap; flex-shrink: 0; }
+@media (max-width: 1250px) {
+  .tabs { gap: 2px; padding-inline: 4px; }
+  .tabs > button, .tabs .file-menu > button:first-child { padding-inline: 7px; }
+}
+.ribbon-group:has(> .group-caption) { gap:1px; }
+.ribbon-group .group-caption { color:#637887; font-size:10px; line-height:12px; white-space:nowrap; letter-spacing:.2px; }
+.ribbon:has(.group-caption) { padding-top:3px; padding-bottom:2px; }
+.view-ribbon-group .ribbon-stack { grid-auto-columns:minmax(96px,max-content); }
+.view-ribbon-group .ribbon-stack > button { font-size:12px; }
+@media (max-width:1250px) {
+  .ribbon[data-tab=view] { gap:2px; padding-inline:3px; }
+  .ribbon[data-tab=view] .view-ribbon-group { padding-inline:3px; }
+  .view-ribbon-group .ribbon-stack { column-gap:2px; }
+  .view-ribbon-group .ribbon-stack > button { padding-inline:4px; font-size:11px; gap:3px; }
+}
+@media (max-width:1054px) {
+  .view-ribbon-group .ribbon-stack { grid-auto-columns:minmax(82px,max-content); }
+  .view-ribbon-group .ribbon-stack > button span { min-width:min-content; white-space:normal; max-width:clamp(62px,calc(12vw - 34px),90px); line-height:11px; text-align:left; }
+  .ribbon[data-tab=view] .ribbon-stack > button { padding-inline:2px; }
+}
+.desktop-drop {
+  position: fixed;
+  inset: 6px;
+  z-index: 10000;
+  pointer-events: none;
+  border: 2px dashed #48cfba;
+  background: #0c696922;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 16px;
+}
+.desktop-drop span {
+  background: #103e42;
+  border: 1px solid #48cfba;
+  border-radius: 6px;
+  color: white;
+  padding: 10px 22px;
+  box-shadow: 0 4px 16px #0003;
+}
+@media (max-width: 1330px) {
+  .ribbon[data-tab=edit] {gap:2px;padding-inline:3px;}
+  .ribbon[data-tab=edit] .ribbon-group {padding-inline:4px;}
+  .ribbon[data-tab=edit] .ribbon-actions button:not(.ribbon-menu-trigger) {padding-inline:4px;gap:3px;}
+  .ribbon[data-tab=edit] .ribbon-stack {column-gap:2px;}
+  .ribbon[data-tab=edit] .ribbon-classification-target {min-width:100px;max-width:130px;}
+}
+@media(max-width:1180px){
+  .ribbon[data-tab=edit] .ribbon-large {min-width:44px;}
+  .ribbon[data-tab=edit] .processing-tools button span {white-space:normal;text-align:left;line-height:11px;max-width:100px;}
+  .ribbon[data-tab=edit] .ribbon-group:last-child .ribbon-stack button span {max-width:86px;white-space:normal;text-align:left;line-height:11px;}
+}
+@media(max-width:1020px){
+  .ribbon[data-tab=edit] .processing-tools button span {max-width:72px;}
+  .ribbon[data-tab=edit] .ribbon-group:first-child .ribbon-large span {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;}
+  .ribbon[data-tab=edit] .ribbon-large.primary {gap:0;padding-block:0;}
+  .ribbon[data-tab=edit] .ribbon-large.primary span {max-width:76px;white-space:normal;line-height:11px;}
+  .ribbon[data-tab=edit] .ribbon-group {padding-inline:2px;}
+  .ribbon[data-tab=edit] .ribbon-stack > button {padding-inline:2px;gap:2px;}
+  .ribbon[data-tab=edit] .ribbon-group:last-child .ribbon-stack button span {max-width:64px;}
+}

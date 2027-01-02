@@ -113,7 +113,7 @@ test("service streams exact ranges, validates rules, persists and detects source
       (await fetch(base, { headers: { Range: "bytes=99-100" } })).status,
       416,
     );
-    const snapshot = { sourceRevision: ds.revision, operations: [], cursor: 0 };
+    const snapshot = { baseToken: ds.editToken, sourceRevision: ds.revision, operations: [], cursor: 0 };
     assert.equal(
       (await api(`/datasets/${ds.id}/save`, snapshot)).r.status,
       200,

@@ -72,7 +72,7 @@ test("measurement volume scans all LOD nodes, excludes deletions and persists wi
         measurements: [{ ...m, result }],
       },
     };
-    await service.api(`/datasets/${ds.id}/save`, session);
+    await service.api(`/datasets/${ds.id}/save`, { ...session, baseToken:ds.editToken });
     const reopened = await service.api("/open", { path: ds.projectPath });
     assert.deepEqual(
       reopened.dataset.session.workspace.measurements,

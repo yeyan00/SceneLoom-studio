@@ -39,10 +39,11 @@ test('save and recovery preserve labels split inside UTF-8 characters', async ()
   try {
     const source = await createForestFixture(path.join(service.home, 'cloud'));
     const {dataset} = await service.api('/open', {path:source});
+    let baseToken = dataset.editToken;
     for (const route of ['save', 'session']) {
       const labelSet = definition();
       labelSet.classes[1].name = '地面📍' + route;
-      const bytes = Buffer.from(JSON.stringify({sourceRevision:dataset.revision,
+      const bytes = Buffer.from(JSON.stringify({baseToken,sourceRevision:dataset.revision,
         workspace:{region:null}, labelSet, operations:[], cursor:0}));
       const first = bytes.indexOf('建筑') + 1, second = bytes.indexOf('📍') + 2;
       assert.ok(first > 1 && second > first);
@@ -56,7 +57,9 @@ test('save and recovery preserve labels split inside UTF-8 characters', async ()
       const response = await fetch(`${service.url}/api/datasets/${dataset.id}/${route}`, {
         method:'POST', body:chunks(), duplex:'half', headers:{'Content-Type':'application/json'},
       });
-      assert.ok(response.ok, await response.text());
+      const result = await response.json();
+      assert.ok(response.ok, result.error);
+      baseToken = result.editToken;
       const saved = (await service.api('/open', {path:source})).dataset.session.labelSet;
       assert.deepEqual(saved.classes.find(c => c.id === 2).aliases, ['建筑']);
       assert.equal(saved.classes.find(c => c.id === 42).name, '地面📍' + route);
@@ -101,12 +104,12 @@ test("label library CRUD, revision conflicts and project snapshots survive packa
       labelSet: first.labelSet,
       classes: first.labelSet.classes,
     };
-    await service.api(`/datasets/${ds.id}/save`, state);
+    const saved = await service.api(`/datasets/${ds.id}/save`, { ...state, baseToken:ds.editToken });
     const modified = structuredClone(first.labelSet);
     modified.classes[0].aliases.push("roof");
     modified.version = 2;
     await service.api(`/datasets/${ds.id}/session`, {
-      ...state,
+      ...state, baseToken:saved.editToken,
       labelSet: modified,
       classes: modified.classes,
     });
@@ -114,7 +117,7 @@ test("label library CRUD, revision conflicts and project snapshots survive packa
       .dataset;
     assert.equal(recovered.recovered, true);
     assert.ok(recovered.session.labelSet.classes[0].aliases.includes("roof"));
-    await service.api(`/datasets/${ds.id}/save`, state);
+    await service.api(`/datasets/${ds.id}/save`, { ...state, baseToken:recovered.editToken });
     const backup = await service.api(`/datasets/${ds.id}/backup`, {
       directory: path.join(service.home, "portable"),
     });

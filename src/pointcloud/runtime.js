@@ -402,6 +402,20 @@ export class PointCloudRuntime {
     });
     this.updateViewSizes();
   }
+  setNavigationMode(mode) {
+    this.navigationMode=mode==='local'?'local':'orbit';
+    this.controls.zoomToCursor=this.navigationMode==='local';
+  }
+  focusOrbit(ndc) {
+    const point=this.pickMeasurement(ndc,'main',16);
+    if(!point)return false;
+    // Recenter the orbit without changing viewing direction or zoom. Picking
+    // only rendered points respects hidden/deleted classes and current LOD.
+    const damping=this.controls.enableDamping;this.controls.enableDamping=false;this.controls.update();
+    const target=new THREE.Vector3(...point),delta=target.clone().sub(this.controls.target);
+    this.camera.position.add(delta);this.controls.target.copy(target);this.controls.update();this.controls.enableDamping=damping;
+    this.updateClipping();this.onViewChange?.(this.viewState());this.requestSchedule();return true;
+  }
   updateClipping() {
     if(!this.root)return;
     const box=this.sceneBounds(),radius=Math.max(box.getSize(new THREE.Vector3()).length()/2,1e-6);
@@ -1271,6 +1285,7 @@ export class PointCloudRuntime {
     const drawn=n=>Math.min(n.object.geometry.index.count,n.object.geometry.drawRange.count);
     const layerStats=this.pointLayers().map(layer=>({datasetId:layer.dataset?.id,name:layer.metadata?.name,visible:layer.layerVisible,reference:layer!==this,translation:layer.translation.toArray(),budget:shares.get(layer)||0,visiblePoints:[...layer.nodes.values()].filter(n=>n.object?.visible).reduce((sum,n)=>sum+drawn(n),0),cachedPoints:[...layer.nodes.values()].reduce((sum,n)=>sum+(n.data?n.loadedCount:0),0),loading:layer.loading,failed:!!layer.failed}));
     const intervals = [...this.metrics.frameIntervals].sort((a, b) => a - b);
+    const selected = visible.reduce((sum, n) => sum + selectedInDrawRange(n,drawn(n)), 0);
     this.renderer.domElement.dataset.diagnostics = JSON.stringify({
       sampledAt: Date.now(),
       epoch: this.epoch,
@@ -1282,10 +1297,7 @@ export class PointCloudRuntime {
         (sum, n) => sum + drawn(n),
         0,
       ),
-      selectedPoints: visible.reduce(
-        (sum, n) => sum + selectedInDrawRange(n,drawn(n)),
-        0,
-      ),
+      selectedPoints: selected,
       readBytes: this.metrics.readBytes,
       editMs: this.metrics.editMs,
       interactionMs: this.metrics.interactionMs,
@@ -1296,10 +1308,11 @@ export class PointCloudRuntime {
         (v) => v.element.clientWidth && (v.id === "main" || this.region || this.section),
       ).length,
       mainCamera: this.selection([], false, "main").matrix,
-      navigation:{position:this.camera.position.toArray(),target:this.controls.target.toArray(),distance:this.controls.getDistance(),near:this.camera.near,far:this.camera.far,enabled:this.controls.enabled,rotate:this.controls.enableRotate,zoomToCursor:this.controls.zoomToCursor},
+      navigation:{mode:this.navigationMode||'orbit',position:this.camera.position.toArray(),target:this.controls.target.toArray(),distance:this.controls.getDistance(),near:this.camera.near,far:this.camera.far,enabled:this.controls.enabled,rotate:this.controls.enableRotate,zoomToCursor:this.controls.zoomToCursor},
       sceneOrigin:this.metadata.offset,layers:layerStats,totalVisiblePoints:layerStats.reduce((sum,l)=>sum+l.visiblePoints,0),pointBudget:budget,workerCount:this.pool.workers.length,activeReads:this.readQueue.active,
     });
     this.onStats({
+      selected,
       visible: visible.reduce((s, n) => s + drawn(n), 0),
       nodes: visible.length,
       loading,

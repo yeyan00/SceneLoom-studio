@@ -24,6 +24,7 @@ export function usePointStatistics(host){
   };
   const selectBins=(start,end)=>{
     try{
+      if(host.history.targetHidden)throw Error('编辑目标已隐藏，请先显示点云');
       if(!job?.result||stale)return;const histogram=job.result.histogram,first=histogram[Math.min(start,end)],last=histogram[Math.max(start,end)];
       const captured=JSON.parse(capturedKey),query=captured.query;let selection=histogramSelection(job.result.field,{lower:first.lower,upper:last.upper,upperInclusive:last.upperInclusive});
       const intersect=expr=>{if(expr)selection={kind:'intersection',children:[selection,expr]};};

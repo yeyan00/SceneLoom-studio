@@ -91,7 +91,13 @@ try {
      }
      await page.waitForTimeout(400);
      await page.screenshot({path:${JSON.stringify(path.join(browser.artifacts, "tiles-measurements.png"))}});
-     await page.reload();await open(${JSON.stringify(paths[1])});await page.getByRole('tab',{name:/modern-glb/}).click();await ready();
+     // Save the four references before reload; measurements belong to their tileset.
+     await page.keyboard.press('Control+s');
+     await page.getByLabel('项目文件路径',{exact:true}).fill(${JSON.stringify(path.join(service.home,'tiles.sceneloom.json'))});
+     await page.getByRole('dialog').getByRole('button',{name:'保存',exact:true}).click();
+     await page.getByRole('dialog').waitFor({state:'hidden'});
+     await page.reload();
+     await open(${JSON.stringify(paths[1])});await page.getByRole('tab',{name:/modern-glb/}).click();await ready();
      await pane.getByRole('button',{name:/^(测量结果|Measurement results)$/}).click();await articles.nth(5).waitFor();
      if(await articles.first().getByRole('textbox').inputValue()!=='Tiles distance')throw new Error('Measurements did not persist');
      if(await exports.getByLabel('源坐标参考',{exact:true}).inputValue()!=='EPSG:4978')throw new Error('Tiles CRS did not persist');

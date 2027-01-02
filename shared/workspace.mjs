@@ -6,6 +6,7 @@ export function validateWorkspace(workspace) {
   if (workspace === undefined) return;
   if (!workspace || typeof workspace !== "object" || Array.isArray(workspace))
     throw new Error("无效的视图状态");
+  if(workspace.navigationMode!==undefined&&!['orbit','local'].includes(workspace.navigationMode))throw Error('无效的浏览模式');
   if (workspace.region) validateRegion(workspace.region);
   if (workspace.section) validateSection(workspace.section);
   if(workspace.namedSections!==undefined)validateNamedSections(workspace.namedSections);

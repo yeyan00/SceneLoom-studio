@@ -92,6 +92,7 @@ if (
 )
   run(process.execPath, ["node_modules/vite/bin/vite.js", "build"]);
 for (const suite of selected) {
+  if (suite === 'ui') run(process.execPath, ['tests/e2e/interaction-audit-check.mjs']);
   if (suite === 'workspace') run(process.execPath, ['tests/e2e/cloud-overlay-check.mjs']);
   if (suite === 'ui') run(process.execPath, ['tests/e2e/sections-check.mjs']);
   if (suite === 'ui') run(process.execPath, ['tests/e2e/tool-switch-check.mjs']);

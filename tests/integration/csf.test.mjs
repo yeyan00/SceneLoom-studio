@@ -58,7 +58,7 @@ test('CSF full source labels, custom ground class, replay, manual overwrite, sav
     const record = original.subarray(0, 13);
     assert.equal(pointProperties(record.buffer.slice(record.byteOffset, record.byteOffset + 13), ds.metadata, [command], identity).category, 42);
     const state = { ...ds.session, sourceRevision: ds.revision, labelSet, classes: labelSet.classes, operations: [command, manual], cursor: 1 };
-    await service.api(base + '/save', state);
+    await service.api(base + '/save', { ...state, baseToken:ds.editToken });
     const reopened = (await service.api('/open', { path: ds.projectPath })).dataset;
     assert.equal(reopened.session.cursor, 1); assert.equal(reopened.session.operations.length, 2);
     const file = path.join(service.home, 'csf.las');

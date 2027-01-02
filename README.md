@@ -6,15 +6,15 @@ SceneLoom Studio is a local desktop workspace for editing large point clouds, wo
 
 ![SceneLoom Studio displaying a synthetic point cloud in RGB](docs/images/02-synthetic-rgb.png)
 
-## What's new in v0.1.3
+## What's new in v0.1.4
 
-Drag across the eye icons to hide several classes, **Alt+click** to isolate and restore a class, or click a swatch to change its project color. The canvas stays in place when selection controls appear.
-
-Classes hidden at any point during a selection stay excluded when you show them again for reference. To include them, discard the selection and draw a new one. Before opening a project in an older version, apply or discard any pending selection and save. See the [point cloud guide](docs/point-cloud.md#correct-a-classification).
+- **Safer edits.** Hiding the active cloud pauses selection and classification. Show it again to continue. A stale window can no longer overwrite newer point edits or discard a newer recovery record.
+- **Save a collection with Ctrl+S.** Save layer visibility, reference brightness and changes to all edited clouds, including pending selections. See [Save and reopen](docs/getting-started.md#save-and-reopen) for conflict handling.
+- **Navigate and export.** Drop one project, file or folder into the desktop window. Press **F8** to hide or restore the side panels. In **Local orbit**, double-click a visible point to center rotation. The export dialog shows the dataset, scope and excluded class count.
 
 ## Run the portable app
 
-1. Download `SceneLoom-Studio-0.1.3-win-x64.zip` and its SHA-256 file from [Releases](https://github.com/yeyan00/SceneLoom-studio/releases/tag/v0.1.3).
+1. Download `SceneLoom-Studio-0.1.4-win-x64.zip` and its SHA-256 file from [Releases](https://github.com/yeyan00/SceneLoom-studio/releases/tag/v0.1.4).
 2. [Verify and extract](docs/installation.md) the entire archive to a writable folder. Start `SceneLoom.exe`. The app uses Microsoft Edge WebView2.
 3. Choose English or 简体中文, then **Open data**. Try a LAS/LAZ file or an existing Potree 2.0 folder. The first LAS/LAZ import creates an indexed copy.
 

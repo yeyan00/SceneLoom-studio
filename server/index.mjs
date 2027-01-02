@@ -134,7 +134,7 @@ async function register(input, indexPath, originalSource) {
       ? path.join(process.env.SCENELOOM_PROJECT_ROOT, id)
       : folder + ".sceneloom",
   });
-  const { saved: state, session, recovered } = store.load();
+  const { saved: state, session, recovered, editToken } = store.load();
   const ds = {
     id,
     folder,
@@ -151,11 +151,12 @@ async function register(input, indexPath, originalSource) {
     session,
     store,
   };
-  datasets.set(id, ds);
   await validateAssets(ds,session.operations);
   await validateMasks(ds,session.interaction);
+  datasets.set(id, ds);
   return {
     id,
+    editToken,
     revision,
     metadata: meta,
     session: ds.session,
@@ -974,11 +975,12 @@ const server = http.createServer(async (req, res) => {
       const ds = datasets.get(match[1]);
       if (!ds) return json({ error: "请重新打开数据" }, 404);
       if (match[2] === 'discard' && req.method === 'POST') {
-        const restored = ds.store.discardRecovery();
+        const { baseToken } = await body(req);
+        const restored = ds.store.discardRecovery(baseToken ?? null);
         ds.session = restored.session;
         ds.saved = restored.saved;
         ds.recovered = false;
-        return json(ds.session);
+        return json({ ...ds.session, editToken: restored.editToken });
       }
       if (match[2] === "backup" && req.method === "POST")
         return json({
@@ -1034,8 +1036,8 @@ const server = http.createServer(async (req, res) => {
         res.on("close", () => stream.destroy());
         return stream.pipe(res);
       }
-      if (req.method === "GET") return json(ds.session);
-      const next = await body(req);
+      if (req.method === "GET") return json({ ...ds.session, editToken: ds.store.editToken });
+      const { baseToken, editToken, ...next } = await body(req);
       if (
         next.sourceRevision !== ds.revision ||
         !Array.isArray(next.operations) ||
@@ -1084,7 +1086,7 @@ const server = http.createServer(async (req, res) => {
             409,
           );
       }
-      ds.session = ds.store.save(next, match[2] === "save");
+      ds.session = ds.store.save(next, match[2] === "save", baseToken ?? null);
       if (match[2] === "save") {
         logger.write("info", "project", "Project saved", {
           datasetId: ds.id,
@@ -1092,7 +1094,7 @@ const server = http.createServer(async (req, res) => {
         });
         ds.saved = ds.session;
       }
-      return json(ds.session);
+      return json({ ...ds.session, editToken: ds.store.editToken });
     }
     if (vite) return vite.middlewares(req, res);
     const requested = path.resolve(
@@ -1130,7 +1132,10 @@ const server = http.createServer(async (req, res) => {
       route: url.pathname,
       stack: e.stack?.slice(0, 4000),
     });
-    if (!res.headersSent) json({ error: e.message }, 400);
+    if (!res.headersSent) {
+      if (e.code === 'EDIT_CONFLICT') json({ error: e.message, code: e.code }, 409);
+      else json({ error: e.message }, 400);
+    }
     else res.destroy();
   }
 });

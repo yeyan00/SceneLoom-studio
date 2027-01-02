@@ -9,7 +9,7 @@ import {
   cp,
   lstat,
 } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { editSignature } from "../shared/history.mjs";
 import { validateInteraction } from '../shared/interaction-history.mjs';
@@ -180,31 +180,37 @@ export async function openProject({
       : {}),
   };
   if (!existing || originalSource) await writeIndex(entry, index);
+  // A backup may have the same project and dataset IDs as its source.
+  const scope = createHash('sha256').update(JSON.stringify([databasePath, projectId, id, revision])).digest('hex');
+  const token = version => `${scope}:${version}`;
+  function checkRevision(expected) {
+    const { revision } = db.prepare('SELECT revision FROM sessions WHERE dataset_id=?').get(id);
+    if (expected !== token(revision)) {
+      throw Object.assign(new Error('工程已在其他会话中更改。请保留当前窗口，核对编辑后重新打开工程。'), {code:'EDIT_CONFLICT'});
+    }
+    return token(revision + 1);
+  }
   function load() {
-    const state = db
-      .prepare("SELECT * FROM sessions WHERE dataset_id=?")
-      .get(id);
-    const read = (snapshotId) =>
-      snapshotId
-        ? JSON.parse(
-            db
-              .prepare("SELECT payload_json FROM snapshots WHERE id=?")
-              .get(snapshotId).payload_json,
-          )
-        : null;
-    const saved = read(state.saved_snapshot_id) || {
+    // One SQLite read snapshot, including both payloads and their revision.
+    const state = db.prepare(`SELECT s.revision, a.payload_json AS saved, b.payload_json AS recovery
+      FROM sessions s LEFT JOIN snapshots a ON a.id=s.saved_snapshot_id
+      LEFT JOIN snapshots b ON b.id=s.recovery_snapshot_id WHERE s.dataset_id=?`).get(id);
+    const saved = state.saved ? JSON.parse(state.saved) : {
       operations: [],
       cursor: 0,
       savedAt: null,
     };
-    const recovery = read(state.recovery_snapshot_id);
+    const recovery = state.recovery && JSON.parse(state.recovery);
+    currentToken = token(state.revision);
     return {
+      editToken: currentToken,
       saved,
       session: recovery || saved,
       recovered: !!recovery && editSignature(recovery) !== editSignature(saved),
     };
   }
-  function save(value, explicit) {
+  let currentToken;
+  function save(value, explicit, expected = currentToken) {
     validateInteraction(value);
     validateLabelSession(value);
     const next = structuredClone(value);
@@ -212,6 +218,7 @@ export async function openProject({
     if (explicit) next.savedAt = next.updatedAt;
     db.exec("BEGIN IMMEDIATE");
     try {
+      const nextToken = checkRevision(expected);
       let parent = null;
       for (const [sequence, operation] of next.operations.entries()) {
         const commandId =
@@ -265,6 +272,7 @@ export async function openProject({
         projectId,
       );
       db.exec("COMMIT");
+      currentToken = nextToken;
       return next;
     } catch (error) {
       db.exec("ROLLBACK");
@@ -275,14 +283,17 @@ export async function openProject({
     entry,
     load,
     save,
-    discardRecovery() {
+    get editToken() { return currentToken; },
+    discardRecovery(expected = currentToken) {
       db.exec('BEGIN IMMEDIATE');
       try {
+        checkRevision(expected);
         db.prepare('UPDATE sessions SET recovery_snapshot_id=NULL,revision=revision+1 WHERE dataset_id=?').run(id);
         db.prepare("DELETE FROM snapshots WHERE dataset_id=? AND kind='recovery'").run(id);
+        const restored = load();
         db.exec('COMMIT');
+        return restored;
       } catch (error) { db.exec('ROLLBACK'); throw error; }
-      return load();
     },
     index,
     async snapshotTo(file) {

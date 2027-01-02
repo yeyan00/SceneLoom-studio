@@ -13,11 +13,11 @@ test("render style survives recovery/save/reopen and filtered commands retain th
     style.mode = "intensity"; style.hiddenClasses = [2,5];
     style.channels.height = { min: 112, max: 125, gamma: 1.75, ramp: "turbo", reverse: true };
     const session = { ...ds.session, sourceRevision: ds.revision, operations: [], cursor: 0, workspace: { renderStyle: style } };
-    await service.api(`/datasets/${ds.id}/session`, session);
+    await service.api(`/datasets/${ds.id}/session`, { ...session, baseToken:ds.editToken });
     let opened = await service.api("/open", { path: source });
     assert.equal(opened.dataset.recovered, true);
     assert.deepEqual(opened.dataset.session.workspace.renderStyle, style);
-    await service.api(`/datasets/${ds.id}/save`, session);
+    await service.api(`/datasets/${ds.id}/save`, { ...session, baseToken:opened.dataset.editToken });
     opened = await service.api("/open", { path: ds.projectPath });
     assert.equal(opened.dataset.recovered, false);
     assert.deepEqual(opened.dataset.session.workspace.renderStyle, style);

@@ -169,7 +169,7 @@ try {
   const csfLabels = { ...lasLabelSet(), id: 'desktop-ground-42', name: 'Desktop ground 42' };
   csfLabels.classes = csfLabels.classes.map(c => c.id === 2 ? { ...c, id: 42 } : c);
   await api('/datasets/' + forestDataset.id + '/save', {
-    ...forestDataset.session, sourceRevision: forestDataset.revision,
+    ...forestDataset.session, baseToken: forestDataset.editToken, sourceRevision: forestDataset.revision,
     labelSet: csfLabels, classes: csfLabels.classes,
   });
   await page.locator('.quick').getByRole('button', { name: 'Open', exact: true }).click();
@@ -203,7 +203,11 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-testid="operation-count"]').textContent === '1');
   await settleCloud();
   await page.locator('.ribbon').getByRole('button', { name: 'Save project', exact: true }).click();
+  const collection = path.join(fixtures, 'mixed.sceneloom.json');
+  await page.getByLabel('Project file path', {exact:true}).fill(collection);
+  await page.getByRole('dialog').getByRole('button', {name:'Save', exact:true}).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="save-state"]').textContent === 'Saved');
+  assert.ok(JSON.parse(await fs.readFile(collection, 'utf8')).resources.length > 1);
   const savedCsf = await api('/datasets/' + forestDataset.id + '/session');
   const csfCommand = savedCsf.operations[0];
   assert.equal(csfCommand.type, 'classifyPoints');

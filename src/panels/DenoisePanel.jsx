@@ -18,38 +18,45 @@ export function useDenoise(host){
   const input={sourceRevision:host.dataset?.revision,operations:host.operations,query,categories:categories.length?categories:null,restrictNeighbors,parameters};
   // Candidate editing changes the selection, not the algorithm's frozen target.
   const freezeKey=JSON.stringify({...input,operations:host.operationKey});
-  const stale=!!job&&capturedKey!==freezeKey;
+  const stale=!!job&&(capturedKey!==freezeKey||host.history.targetHidden);
   const current=useRef(null);current.current={host,freezeKey};
-  useEffect(()=>()=>{epoch.current++;if(live.current?.route)api(live.current.route+'/cancel',{}).catch(()=>{});},[]);
-  useEffect(()=>{epoch.current++;setJob(null);setCapturedKey(null);setWholeSelection(false);setBusy(false);setError(null);
+  useEffect(()=>{epoch.current++;live.current=null;setJob(null);setCapturedKey(null);setWholeSelection(false);setBusy(false);setError(null);
     return()=>{epoch.current++;if(live.current?.route)api(live.current.route+'/cancel',{}).catch(()=>{});};
   },[host.dataset?.id]);
   const calculate=async()=>{
-    if(!host.dataset)return;host.runtime.current?.commitActiveBrush?.();setBusy(true);setError(null);
+    if(!host.dataset||host.history.targetHidden)return;host.runtime.current?.commitActiveBrush?.();setBusy(true);setError(null);
     const token=++epoch.current,value=structuredClone(input),previous=job;
     live.current={input:value};
     try{
       const created=await api(`/datasets/${host.dataset.id}/denoise`,{...value,reuseJobId:previous?.id});
-      const route=`/datasets/${host.dataset.id}/denoise/${created.id}`;live.current={route,input:value};setJob(created);
+      const route=`/datasets/${host.dataset.id}/denoise/${created.id}`;
       if(token!==epoch.current){await api(route+'/cancel',{});return;}
-      let result=created;while(result.status==='running'||result.status==='cancelling'){await new Promise(resolve=>setTimeout(resolve,200));if(token!==epoch.current)return;result=await api(route+'/result');setJob(result);}
+      live.current={route,input:value};setJob(created);
+      let result=created;while(result.status==='running'||result.status==='cancelling'){await new Promise(resolve=>setTimeout(resolve,200));if(token!==epoch.current)return;result=await api(route+'/result');if(token!==epoch.current)return;setJob(result);}
       if(result.status==='failed')throw Error(result.error);if(result.status==='cancelled')return;
+      if(!current.current.host.active||!host.history.isCurrent()||current.current.freezeKey!==freezeKey){setJob(null);throw Error('输入已改变，请重新计算');}
       setCapturedKey(freezeKey);host.history.setSelection(result.selection,{label:'去噪候选'});host.history.setInvert(false);host.setTool('navigate');setWholeSelection(scope==='selection');
     }catch(e){if(token===epoch.current)setError(e.message);}finally{if(token===epoch.current)setBusy(false);}
   };
   const apply=async type=>{
     if(!job||stale||!host.selection||host.history.selectionBlocked)return;setBusy(true);setError(null);
+    const token=epoch.current;
     try{
       await api(live.current.route+'/accept',live.current.input);
-      if(current.current.host.dataset?.id!==host.dataset.id||current.current.freezeKey!==capturedKey)throw Error('输入已改变，请重新计算');
+      if(token!==epoch.current)return;
+      if(!current.current.host.active||current.current.host.dataset?.id!==host.dataset.id||current.current.freezeKey!==capturedKey)throw Error('输入已改变，请重新计算');
       if(!host.history.isCurrent())throw Error('输入已改变，请重新计算');
       host.history.commit({id:crypto.randomUUID(),type,category:targetCategory,invert:host.invert,selection:host.selection,...activePointScope(host.workspace,scope==='all'),hiddenClasses:host.excludedClasses||[]},{clearSelection:true});
       setJob(null);setCapturedKey(null);setWholeSelection(false);if(type==='classify')host.setMode('classification');
-    }catch(e){setError(e.message);}finally{setBusy(false);}
+    }catch(e){if(token===epoch.current)setError(e.message);}finally{if(token===epoch.current)setBusy(false);}
   };
-  let valid=!!host.dataset&&(scope!=='selection'||!!host.selection||wholeSelection);try{denoiseParameters(parameters);}catch{valid=false;}
+  let valid=!!host.dataset&&!host.history.targetHidden&&(scope!=='selection'||!!host.selection||wholeSelection);try{denoiseParameters(parameters);}catch{valid=false;}
   return {parameters,setParameters,scope,setScope,categories,setCategories,targetCategory,setTarget,restrictNeighbors,setRestrictNeighbors,job,busy,error,stale,valid,calculate,apply,
-    cancel:()=>live.current?.route&&api(live.current.route+'/cancel',{}).then(setJob).catch(e=>setError(e.message)),
+    cancel:async()=>{
+      const owner=live.current;
+      if(!owner?.route){epoch.current++;setBusy(false);setJob(null);return;}
+      try{await api(owner.route+'/cancel',{});}catch(e){if(live.current===owner)setError(e.message);}
+    },
     restore:()=>{if(job?.selection){host.history.setSelection(job.selection,{label:'去噪候选'});host.history.setInvert(false);}},
     canApply:!!job?.selection&&!busy&&!stale&&!!host.selection&&!host.history.selectionBlocked};
 }

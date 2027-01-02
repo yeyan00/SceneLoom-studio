@@ -52,6 +52,7 @@ export function editSignature({
     ...(interaction ? { cursor, interaction } : {}),
     classes,
     ...(labelSet ? { labelSet } : {}),
+    ...(workspace?.navigationMode === 'local' ? { navigationMode:'local' } : {}),
     region: workspace?.region || null,
     ...(workspace?.section ? {section:workspace.section} : {}),
     ...(workspace?.sectionStep!==undefined ? {sectionStep:workspace.sectionStep} : {}),

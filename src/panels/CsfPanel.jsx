@@ -18,7 +18,7 @@ export function useCsf(host) {
   const key = JSON.stringify([host.dataset?.id, {...input,operations:host.operationKey}]);
   const live = useRef(null), task = useRef(null), snapshot = useRef('');
   live.current = { host, key, input };
-  let valid = !!host.dataset;
+  let valid = !!host.dataset && !host.history.targetHidden;
   try { groundTargets(host.labelSet, groundCategory, input.nonGroundCategory); } catch { valid = false; }
   if (filtered && !categories.length) valid = false;
   try { csfParameters(parameters); } catch { valid = false; }
@@ -58,7 +58,7 @@ export function useCsf(host) {
     catch (e) { if (task.current === old) setError(e.message); }
   }
   async function apply() {
-    if (!result || busy || key !== snapshot.current) return;
+    if (!result || busy || host.history.targetHidden || key !== snapshot.current) return;
     const old = task.current; setBusy(true); setError('');
     try {
       const { command } = await api(old.route + '/apply', live.current.input);
@@ -72,7 +72,7 @@ export function useCsf(host) {
     finally { if (task.current === old || !task.current) setBusy(false); }
   }
   return { parameters, setParameters, wholeCloud,setWholeCloud,section:host.workspace.section, target: groundCategory ?? '', setTarget, nonGround, setNonGround,
-    filtered, setFiltered, categories, setCategories, job, result, busy, error, valid, stale: !!result && key !== snapshot.current, start, cancel, apply };
+    filtered, setFiltered, categories, setCategories, job, result, busy, error, valid, stale: !!result && (key !== snapshot.current || host.history.targetHidden), start, cancel, apply };
 }
 function Preview({ data, t }) {
   const canvas = useRef(null);
