@@ -81,7 +81,7 @@ import {
   RibbonSplitButton,
 } from "./components/Ribbon.jsx";
 import { GaussianView } from "./views/GaussianView.jsx";
-import { lasLabelSet, labelSetForSession } from "../shared/label-sets.mjs";
+import { LAS_LABEL_SET_ID, lasLabelSet, labelSetForSession, localizeClass } from "../shared/label-sets.mjs";
 import "./style.css";
 
 function RenderResourceView(props) {
@@ -92,9 +92,12 @@ function RenderResourceView(props) {
   );
 }
 
+const lasStandard = lasLabelSet().standard;
+
 function App() {
   const { t, locale, setLocale, format } = useI18n();
-  const history = usePointEditHistory();
+  const [workspace, setWorkspace] = useState({ region: null });
+  const history = usePointEditHistory(workspace.renderStyle?.hiddenClasses);
   const { selection, setSelection, invert, setInvert } = history;
   const { operations, cursor } = history;
   const activeOperations=useMemo(()=>operations.slice(0,cursor),[operations,cursor]);
@@ -108,7 +111,6 @@ function App() {
       return keys.ids.get(op);
     }).join(',');
   },[activeOperations]);
-  const [workspace, setWorkspace] = useState({ region: null });
   const [saving, setSaving] = useState(false);
   const [closingApp, setClosingApp] = useState(false);
   const [closeSaving, setCloseSaving] = useState(false);
@@ -317,7 +319,7 @@ function App() {
     ]),
   ].sort((a, b) => a - b),[stats.observedCategories,activeOperations]);
   const displayClasses = [
-    ...classes,
+    ...classes.map(c => labelSet.id === LAS_LABEL_SET_ID || labelSet.standard === lasStandard ? localizeClass(c, locale) : c),
     ...observedIds
       .filter((id) => !classes.some((c) => c.id === id))
       .map((id) => ({
@@ -1140,10 +1142,10 @@ function App() {
     history.redo();
   }
   function apply(type) {
-    if (!selection) return;
+    if (!selection || history.selectionBlocked) return;
     runtime.current?.commitActiveBrush?.();
     const op = {
-      ...runtime.current?.editFilter(),
+      ...runtime.current?.editFilter(history.excludedClasses),
       selection,
       scope: workspace.region || null,
       invert,
@@ -1157,7 +1159,7 @@ function App() {
       type === "delete"
         ? "已删除选中点"
         : t("分类已应用：{0}（{1}）", {
-            0: classes.find((c) => c.id === category)?.name || category,
+            0: displayClasses.find((c) => c.id === category)?.name || category,
             1: category,
           }),
     );
@@ -1165,7 +1167,7 @@ function App() {
   useEffect(() => {
     const key = (e) => {
       const editable = e.target.closest?.(
-        "input,textarea,select,[contenteditable=true]",
+        "input:not([type=checkbox]):not([type=radio]),textarea,select,[contenteditable=true]",
       );
       if (document.querySelector("[role=dialog],[role=menu]")) return;
       if ((e.ctrlKey || e.metaKey) && e.code === "KeyS") {
@@ -1204,7 +1206,7 @@ function App() {
     ["measure", t("点云测量")],
   ];
   const PluginRibbon = studioPlugins.find((p) => p.id === tab)?.Ribbon;
-  const pointInput={dataset,operations:activeOperations,operationKey,workspace,runtime};
+  const pointInput={excludedClasses:history.excludedClasses,dataset,operations:activeOperations,operationKey,workspace,runtime};
   const csf = useCsf({ ...pointInput, labelSet, history, setMode, setTool });
   const denoise=useDenoise({...pointInput,history,selection,invert,category,labelSet,setMode,setTool});
   const pointStatistics=usePointStatistics({...pointInput,history,selection,invert});
@@ -1674,7 +1676,7 @@ function App() {
                   <Button
                     large
                     icon={Tags}
-                    disabled={!selection}
+                    disabled={!selection || history.selectionBlocked}
                     title={t(
                       selection
                         ? "将目标类别应用到当前组合选区"
@@ -1688,7 +1690,7 @@ function App() {
                   <div className="ribbon-stack">
                     <Button
                       icon={Trash2}
-                      disabled={!selection}
+                      disabled={!selection || history.selectionBlocked}
                       onClick={() => apply("delete")}
                     >
                       {t("删除选区")}
@@ -1713,7 +1715,7 @@ function App() {
                     title={t("打开点云分类面板")}
                     aria-label={t("目标类别：{0}（{1}）", {
                       0:
-                        classes.find((c) => c.id === category)?.name ||
+                        displayClasses.find((c) => c.id === category)?.name ||
                         category,
                       1: category,
                     })}
@@ -1731,7 +1733,7 @@ function App() {
                         }}
                       />
                       <span>
-                        {classes.find((c) => c.id === category)?.name ||
+                        {displayClasses.find((c) => c.id === category)?.name ||
                           category}
                       </span>
                       <small>({category})</small>
@@ -1870,6 +1872,7 @@ function App() {
                     setTool(nextTool);
                   }}
                   selection={selection}
+                  excludedClasses={history.excludedClasses}
                   setSelection={setSelection}
                   invert={invert}
                   workspace={workspace}
@@ -1879,7 +1882,7 @@ function App() {
                   onMeasurementResults={() => openDock("measurements")}
                   onInspect={(reference) => { setPointInfo({ datasetId: dataset.id, reference }); openDock("point-properties"); }}
                   targetCategoryName={
-                    classes.find((c) => c.id === category)?.name ||
+                    displayClasses.find((c) => c.id === category)?.name ||
                     String(category)
                   }
                   onApplyClassification={() => apply("classify")}
@@ -2142,6 +2145,15 @@ function App() {
               hidden={classFloating || dockTab !== "classification"}
             >
               <ClassificationPanel
+                key={dataset?.id}
+                onColor={(id,color)=>{
+                  if(classes.find(c=>c.id===id)?.color.toLowerCase()===color)return;
+                  const builtin=labelSet.id===LAS_LABEL_SET_ID;
+                  setLabelSet({...labelSet,
+                    ...(builtin?{id:crypto.randomUUID(),name:labelSet.name+' · '+t('副本'),version:1}:{version:labelSet.version+1}),
+                    classes:classes.map(c=>c.id===id?{...c,color}:c),
+                  });
+                }}
                 hiddenClasses={renderStyle.hiddenClasses}
                 onHiddenClasses={hiddenClasses => patchRenderStyle({hiddenClasses})}
                 floating={classFloating}
@@ -2352,6 +2364,7 @@ function App() {
                   dataset={dataset}
                   snapshot={snapshot}
                   selection={selection}
+                  excludedClasses={history.excludedClasses}
                   invert={invert}
                   t={t}
                   onError={fail}

@@ -1,4 +1,10 @@
 export default {
+  '上下拖动批量显隐，Alt+单击隔离或恢复':'Drag vertically to show or hide classes. Alt+click to isolate or restore.',
+  修改颜色将创建工程标签集副本:'Changing a color creates a project copy of the label set',
+  应用:'Apply', 放弃:'Discard', 仅允许类别:'Allowed classes', 仅目标类:'Isolate target',
+  '全部排除，请放弃后重选':'All excluded. Discard and reselect.',
+  反转显示:'Invert visibility', 恢复隔离前显示:'Restore visibility', 右键仅显示此类别:'Right-click to isolate this class',
+  '已排除 {0} 类':'Excluded: {0}', '重新显示仅供参考，重新选择才能编辑':'Restored classes are reference only. Discard and reselect to edit them.',
   目标类别已隐藏:'Target class hidden', 仅显示目标类别:'Isolate target class', 未找到匹配的类别:'No matching classes',
   搜索图层:'Search layers', 未找到匹配的图层:'No matching layers',
   展开图例:'Expand legend', 收起图例:'Collapse legend',

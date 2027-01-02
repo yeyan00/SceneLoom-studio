@@ -12,9 +12,11 @@ Under **Point cloud rendering**, compare RGB, elevation and classification. Inte
 
 1. Pick the target class in the classification panel. Check its ID as well as its name, especially with a custom label set.
 2. Draw a rectangle or polygon, or drag the brush. Combine selections to add or remove points. Rotate the view to check for points behind the intended surface.
-3. Apply the classification with **Ctrl+Enter** while the viewport has focus, or click **Apply classification to selection**. You can also delete the selected points. Use **Undo** if the result is too broad. Save the project to keep the edit history.
+3. Press **Ctrl+Enter** while the viewport has focus, or click **Apply** beside the target class. You can also delete the selected points. Use **Undo** if the result is too broad. Save the project to keep the edit history.
 
-Use the checkboxes in the classification panel to hide classes from picking and editing. **Isolate target class** is useful for checking the result. Choose **Show all** before selecting points from other classes.
+Click an eye icon to toggle a class. Drag vertically across the icons to show or hide multiple rows, including in filtered search results. **Alt+click** an eye to isolate a class and repeat to restore the previous combination. You can also right-click a row, then use **Restore visibility**. Click a color swatch to change the project palette. The first change to the built-in LAS palette creates a project copy and preserves class IDs and names.
+
+For example, hide ground points, draw a rectangle, then show the ground again for context. The ground stays outside the selection, even when you invert it. The toolbar counts all classes hidden since the selection began. Those exclusions apply to classification, deletion, selection export and selection-based processing, and survive undo, redo and reopening the project. Whole-cloud export still includes every valid point. If all 256 classes are excluded, editing is disabled. To widen the selection, discard it, show the desired classes and select again.
 
 By default, the brush selects through the cloud. To paint one surface in the main view, enable **Limit selection depth** and **Center depth on the first brush point**, then set **Depth thickness** in scene units. Start on a visible point. If the brush misses, zoom in and try again. The depth stays fixed for that stroke. Release the mouse to finish selecting, then apply the classification.
 

@@ -38,6 +38,7 @@ export function PointCloudWorkspace({
   tool,
   setTool,
   selection,
+  excludedClasses,
   setSelection,
   invert,
   workspace,
@@ -101,7 +102,8 @@ export function PointCloudWorkspace({
         : section ? workspace.single ? ['main'] : ['main','top','section','side'] : quad
         ? ['main','top','front','side']
               : ["main"];
-  const selectionContext = useRef({ id: dataset.id, region, hidden: JSON.stringify(workspace.renderStyle?.hiddenClasses || []) });
+  const selectionContext = useRef({ id: dataset.id, region });
+  const exclusionKey = JSON.stringify(excludedClasses || []);
   const restoringRange=useRef(false);
   const brush = useBrush({
     active,
@@ -219,16 +221,15 @@ export function PointCloudWorkspace({
   }, [active, dataset.id]);
   useEffect(() => {
     runtime.current?.setRegion(region || null);
-    const hidden = JSON.stringify(workspace.renderStyle?.hiddenClasses || []);
     const previous = selectionContext.current;
-    if (previous.id === dataset.id && (previous.region !== region || previous.hidden !== hidden) && !restoringRange.current) {
+    if (previous.id === dataset.id && previous.region !== region && !restoringRange.current) {
       runtime.current?.cancelSelectionGesture?.();
       setSelection(null);
       setOutline({ view: "main", points: [] });
     }
-    selectionContext.current = { id: dataset.id, region, hidden };
+    selectionContext.current = { id: dataset.id, region };
     restoringRange.current=false;
-  }, [region, JSON.stringify(workspace.renderStyle?.hiddenClasses || []), dataset.id]);
+  }, [region, dataset.id]);
   useEffect(()=>{
     const engine=runtime.current;engine?.setSection(section||null);
     if(!section)return;
@@ -262,10 +263,11 @@ export function PointCloudWorkspace({
     setOutline({ view: "main", points: [] });
   }, [tool, dataset.id, active]);
   useEffect(() => {
+    if (runtime.current) runtime.current.selectionExclusions = excludedClasses;
     runtime.current?.setPreview(
       selection ? { selection, invert, scope: region || null } : null,
     );
-  }, [selection, invert, region, tool]);
+  }, [selection, invert, region, tool, exclusionKey, dataset.id]);
   useEffect(() => {
     if (!gesture.current){
       const next=selectionOutlines.current.get(selection);
@@ -664,48 +666,39 @@ export function PointCloudWorkspace({
   function releasePointer(){const pointer=captured.current;captured.current=null;if(pointer?.element.hasPointerCapture(pointer.id))pointer.element.releasePointerCapture(pointer.id);}
   return (
     <>
+      <div className="point-tool-strip">
       {selection && (
         <div
           className="selection-action-bar"
           role="region"
           aria-label={t("选区编辑操作")}
         >
-          <strong>{t("选区待应用")}</strong>
+          {!!excludedClasses?.length && <span className="excluded-classes" title={`${t('重新显示仅供参考，重新选择才能编辑')} · ${excludedClasses.length>128?t('仅允许类别')+': '+Array.from({length:256},(_,i)=>i).filter(i=>!excludedClasses.includes(i)).join(', '):excludedClasses.join(', ')}`}>
+            {excludedClasses.length===256?t('全部排除，请放弃后重选'):t('已排除 {0} 类',{0:excludedClasses.length})}
+          </span>}
           <button
             className="classification-target"
+            title={selectionTargetLabel || t('目标类别：{0}（{1}）',{0:targetCategoryName,1:category})}
             onClick={onClassificationPanel}
           >
-            {selectionTargetLabel ||
-              t("目标类别：{0}（{1}）", { 0: targetCategoryName, 1: category })}
+            {selectionTargetLabel || `${category} · ${targetCategoryName}`}
           </button>
-          <button className="primary" onClick={onApplyClassification}
+          <button className="primary" disabled={excludedClasses?.length===256} onClick={onApplyClassification}
+            aria-label={t(selectionActionLabel)}
             title={`${t(selectionActionLabel)} · Ctrl+Enter`} aria-keyshortcuts="Control+Enter Meta+Enter">
-            {t(selectionActionLabel)}
+            {selectionTargetLabel?t(selectionActionLabel):t('应用')}
           </button>
           <button
+            aria-label={t('放弃选区')} title={t('放弃选区')}
             onClick={() => {
               setSelection(null);
               setOutline({ view: "main", points: [] });
             }}
           >
-            {t("放弃选区")}
+            {t('放弃')}
           </button>
         </div>
       )}
-      <RenderLegend
-        style={workspace.renderStyle}
-        metadata={dataset.metadata}
-        classes={displayClasses}
-        onClearFilter={() =>
-          setWorkspace((prev) => ({
-            ...prev,
-            renderStyle: { ...runtime.current.renderStyle, hiddenClasses: [] },
-          }))
-        }
-        t={t}
-      />
-      {pointLayers.length>1&&<div className="cloud-layer-status" role="status"><strong>{t('正在编辑：{0}',{0:dataset.metadata.name})}</strong><span>{t('参考点云仅显示，拾取和编辑只作用于当前目标')}</span><button onClick={()=>runtime.current?.fitScene()}>{t('适应可见点云')}</button><span>{t('叠加要求点云已对齐且坐标框架一致；不执行坐标转换或配准。')}</span></div>}
-      {attributeSelect&&<AttributeSelectPanel dataset={dataset} section={section} region={region} selection={selection} setSelection={setSelection} onError={onError} onClose={()=>setAttributeSelect(false)} t={t}/>}
       <div
         className="workspace-tools"
         role="toolbar"
@@ -1009,6 +1002,21 @@ export function PointCloudWorkspace({
           </>
         )}
       </div>
+      </div>
+      <RenderLegend
+        style={workspace.renderStyle}
+        metadata={dataset.metadata}
+        classes={displayClasses}
+        onClearFilter={() =>
+          setWorkspace((prev) => ({
+            ...prev,
+            renderStyle: { ...runtime.current.renderStyle, hiddenClasses: [] },
+          }))
+        }
+        t={t}
+      />
+      {pointLayers.length>1&&<div className="cloud-layer-status" role="status"><strong>{t('正在编辑：{0}',{0:dataset.metadata.name})}</strong><span>{t('参考点云仅显示，拾取和编辑只作用于当前目标')}</span><button onClick={()=>runtime.current?.fitScene()}>{t('适应可见点云')}</button><span>{t('叠加要求点云已对齐且坐标框架一致；不执行坐标转换或配准。')}</span></div>}
+      {attributeSelect&&<AttributeSelectPanel dataset={dataset} section={section} region={region} selection={selection} setSelection={setSelection} onError={onError} onClose={()=>setAttributeSelect(false)} t={t}/>}
       <div className="viewport multi-workspace" data-testid="viewport">
         <div ref={host} className="canvas-host" />
         <div className={"view-grid " + (visibleIds.length > 1 ? "quad" : "")}>

@@ -10,7 +10,11 @@ export function useDenoise(host){
   const targetCategory=target===''?(noiseClasses[0]?.id??host.category):Number(target);
   const live=useRef(null),epoch=useRef(0);
   const query={version:1,invert:false,...activePointScope(host.workspace,scope==='all'),hiddenClasses:[]};
-  if(scope==='selection'){query.selection=wholeSelection?live.current?.input.query.selection:host.selection;query.invert=wholeSelection?live.current?.input.query.invert:host.invert;}
+  if(scope==='selection'){
+    query.selection=wholeSelection?live.current?.input.query.selection:host.selection;
+    query.invert=wholeSelection?live.current?.input.query.invert:host.invert;
+    query.hiddenClasses=wholeSelection?live.current?.input.query.hiddenClasses:host.excludedClasses||[];
+  }
   const input={sourceRevision:host.dataset?.revision,operations:host.operations,query,categories:categories.length?categories:null,restrictNeighbors,parameters};
   // Candidate editing changes the selection, not the algorithm's frozen target.
   const freezeKey=JSON.stringify({...input,operations:host.operationKey});
@@ -34,11 +38,12 @@ export function useDenoise(host){
     }catch(e){if(token===epoch.current)setError(e.message);}finally{if(token===epoch.current)setBusy(false);}
   };
   const apply=async type=>{
-    if(!job||stale||!host.selection)return;setBusy(true);setError(null);
+    if(!job||stale||!host.selection||host.history.selectionBlocked)return;setBusy(true);setError(null);
     try{
       await api(live.current.route+'/accept',live.current.input);
       if(current.current.host.dataset?.id!==host.dataset.id||current.current.freezeKey!==capturedKey)throw Error('输入已改变，请重新计算');
-      host.history.commit({id:crypto.randomUUID(),type,category:targetCategory,invert:host.invert,selection:host.selection,...activePointScope(host.workspace,scope==='all'),hiddenClasses:[]},{clearSelection:true});
+      if(!host.history.isCurrent())throw Error('输入已改变，请重新计算');
+      host.history.commit({id:crypto.randomUUID(),type,category:targetCategory,invert:host.invert,selection:host.selection,...activePointScope(host.workspace,scope==='all'),hiddenClasses:host.excludedClasses||[]},{clearSelection:true});
       setJob(null);setCapturedKey(null);setWholeSelection(false);if(type==='classify')host.setMode('classification');
     }catch(e){setError(e.message);}finally{setBusy(false);}
   };
@@ -46,7 +51,7 @@ export function useDenoise(host){
   return {parameters,setParameters,scope,setScope,categories,setCategories,targetCategory,setTarget,restrictNeighbors,setRestrictNeighbors,job,busy,error,stale,valid,calculate,apply,
     cancel:()=>live.current?.route&&api(live.current.route+'/cancel',{}).then(setJob).catch(e=>setError(e.message)),
     restore:()=>{if(job?.selection){host.history.setSelection(job.selection,{label:'去噪候选'});host.history.setInvert(false);}},
-    canApply:!!job?.selection&&!busy&&!stale&&!!host.selection};
+    canApply:!!job?.selection&&!busy&&!stale&&!!host.selection&&!host.history.selectionBlocked};
 }
 export function DenoisePanel({c,dataset,classes,selection,t}){
   const p=c.parameters,patch=(key,value)=>c.setParameters(old=>({...old,[key]:value}));

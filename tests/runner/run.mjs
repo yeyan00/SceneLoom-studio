@@ -108,6 +108,8 @@ for (const suite of selected) {
   if (suite === "ui") run(process.execPath, ["tests/e2e/render-check.mjs"]);
   if (suite === "ui")
     run(process.execPath, ["tests/e2e/classification-check.mjs"]);
+  if (suite === 'ui') run(process.execPath, ['tests/e2e/selection-visibility-check.mjs']);
+  if (suite === 'ui') run(process.execPath, ['tests/e2e/visibility-cycle-check.mjs']);
   if (["unit", "integration"].includes(suite))
     run(process.execPath, [
       "--test",

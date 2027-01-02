@@ -8,7 +8,8 @@ import {validateSelection} from '../../shared/selection.mjs';
 export function usePointStatistics(host){
   const [scope,setScope]=useState('active'),[fieldIndex,setFieldIndex]=useState(2),[bins,setBins]=useState(32),[job,setJob]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[capturedKey,setCapturedKey]=useState('');
   const fields=host.dataset?queryFields(host.dataset.metadata):[],field=fields[fieldIndex]||fields[0];
-  const input={sourceRevision:host.dataset?.revision,operations:host.operations,query:{version:1,...activePointScope(host.workspace,scope==='all'),invert:scope==='selection'?host.invert:false,selection:scope==='selection'?host.selection:null,hiddenClasses:scope==='all'?[]:host.workspace.renderStyle?.hiddenClasses||[]},parameters:{field,bins}};
+  const hiddenClasses=scope==='selection'?host.excludedClasses:host.workspace.renderStyle?.hiddenClasses;
+  const input={sourceRevision:host.dataset?.revision,operations:host.operations,query:{version:1,...activePointScope(host.workspace,scope==='all'),invert:scope==='selection'?host.invert:false,selection:scope==='selection'?host.selection:null,hiddenClasses:scope==='all'?[]:hiddenClasses||[]},parameters:{field,bins}};
   const key=JSON.stringify({...input,operations:host.operationKey}),stale=!!job?.result&&key!==capturedKey,epoch=useRef(0),active=useRef(null),latest=useRef(null);latest.current={host,input,key};
   useEffect(()=>{setJob(null);setBusy(false);setCapturedKey('');setFieldIndex(2);setError('');return()=>{epoch.current++;if(active.current)api('/jobs/'+active.current+'/cancel',{}).catch(()=>{});};},[host.dataset?.id]);
   const calculate=async()=>{

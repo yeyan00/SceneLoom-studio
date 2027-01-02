@@ -1,10 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   interactionHistoryReducer,
+  restrictSelection,
   serializeInteraction,
 } from "../../shared/interaction-history.mjs";
 
-export function usePointEditHistory() {
+export function usePointEditHistory(hiddenClasses) {
   const [state, setState] = useState({
     operations: [],
     cursor: 0,
@@ -14,13 +15,28 @@ export function usePointEditHistory() {
     future: [],
   });
   const current = useRef(state);
+  const visibility = useRef(hiddenClasses);
+  useLayoutEffect(() => {
+    visibility.current=hiddenClasses;
+    const next=restrictSelection(current.current,hiddenClasses);
+    if (next!==current.current) {
+      current.current=next;
+      setState(next);
+    }
+  },[hiddenClasses,state.selection]);
   const dispatch = (action) => {
     current.current = interactionHistoryReducer(current.current, action);
+    // A save may finish a stroke and read snapshot() before React renders.
+    if (action.type !== 'reset') current.current = restrictSelection(current.current, visibility.current);
     setState(current.current);
   };
   const interaction = useMemo(() => serializeInteraction(state), [state]);
+  const excludedClasses = state.selectionFilters?.get(state.selection) || hiddenClasses;
   return {
     ...state,
+    excludedClasses,
+    selectionBlocked: !!state.selection && excludedClasses?.length === 256,
+    isCurrent: () => current.current === state,
     interaction,
     snapshot: () => ({
       operations: current.current.operations,
@@ -45,8 +61,13 @@ export function usePointEditHistory() {
     setSelection: (value, options = {}) =>
       dispatch({ type: "select", value, label: options.label }),
     setInvert: (value) => dispatch({ type: "invert", value }),
-    commit: (command, { clearSelection = false } = {}) =>
-      dispatch({ type: "commit", command, clearSelection }),
+    commit: (command, { clearSelection = false } = {}) => {
+      if (command.selection && command.selection === current.current.selection) {
+        const excluded = current.current.selectionFilters?.get(command.selection);
+        if (excluded?.length) command = { ...command, hiddenClasses: excluded };
+      }
+      dispatch({ type: "commit", command, clearSelection });
+    },
     undo: () => dispatch({ type: "undo" }),
     redo: () => dispatch({ type: "redo" }),
     jump: (position) => dispatch({ type: "jump", position }),

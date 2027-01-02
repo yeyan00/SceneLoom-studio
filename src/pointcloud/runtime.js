@@ -580,7 +580,7 @@ export class PointCloudRuntime {
   }
   applyPreview(preview) {
     const previous = this.preview;
-    this.preview = preview ? { ...preview, ...this.editFilter() } : null;
+    this.preview = preview ? { ...preview, ...this.editFilter(this.selectionExclusions) } : null;
     if(!previous&&!this.preview)return;
     this.uniforms.selectionColor.value.set(...(maskReferences(preview).length?[1,.15,.12]:[1,.85,.15]));
     this.epoch++;
@@ -1423,8 +1423,11 @@ export class PointCloudRuntime {
     index.needsUpdate=true;
     node.highlightStats=null;
   }
-  editFilter() {
-    return { ...(this.renderStyle.hiddenClasses.length ? { hiddenClasses:[...this.renderStyle.hiddenClasses] } : {}),
+  editFilter(selectionExclusions) {
+    const excluded = selectionExclusions?.length
+      ? [...new Set([...selectionExclusions,...this.renderStyle.hiddenClasses])]
+      : this.renderStyle.hiddenClasses;
+    return { ...(excluded.length ? { hiddenClasses:[...excluded] } : {}),
       ...(this.section ? {rangeSelection:{kind:'section',version:1,section:this.section}} : {}) };
   }
   sectionMayAffect(node){

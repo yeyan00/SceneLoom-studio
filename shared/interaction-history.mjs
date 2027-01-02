@@ -1,5 +1,22 @@
 import { historyReducer } from "./history.mjs";
 import { validateSelection } from "./selection.mjs";
+import { validateClassFilter } from './render-style.mjs';
+
+// One exclusion list per uninterrupted selection. Visibility can narrow it,
+// but showing reference points must never widen a pending or restored edit.
+export function restrictSelection(state, hidden) {
+  if (!state.selection || !hidden?.length) return state;
+  const previous = state.selectionFilters?.get(state.selection) || [];
+  if (hidden.every(id => previous.includes(id))) return state;
+  const excluded = [...new Set([...previous, ...hidden])].sort((a,b)=>a-b);
+  const selectionFilters = new Map(state.selectionFilters);
+  selectionFilters.set(state.selection, excluded);
+  for (const [events, side] of [[state.past,'before'], [state.future,'after']]) {
+    for (let i=events.length-1; i>=0 && events[i][side]; i--)
+      selectionFilters.set(events[i][side], excluded);
+  }
+  return {...state, selectionFilters};
+}
 
 // Store a graph rather than duplicating every growing compound selection in
 // each event. Rehydration preserves shared nodes and chronological event order.
@@ -28,7 +45,14 @@ export function serializeInteraction(state) {
   const selection = encode(state.selection);
   const past = state.past.map(event),
     future = state.future.map(event);
-  return { version: 1, nodes, selection, invert: !!state.invert, past, future };
+  const filters = new Map();
+  for (const [root, excluded] of state.selectionFilters || []) {
+    if (!ids.has(root)) continue;
+    if (!filters.has(excluded)) filters.set(excluded, []);
+    filters.get(excluded).push(ids.get(root));
+  }
+  return { version: 1, nodes, selection, invert: !!state.invert, past, future,
+    ...(filters.size ? {selectionFilters:[...filters]} : {}) };
 }
 
 export function restoreInteraction(value, operations = [], cursor = 0) {
@@ -113,7 +137,21 @@ export function restoreInteraction(value, operations = [], cursor = 0) {
     selected = e.after;
     inverted = e.afterInvert;
   }
-  return { selection, invert: value.invert, past, future };
+  const selectionFilters = new Map();
+  if (value.selectionFilters !== undefined) {
+    if (!Array.isArray(value.selectionFilters) || value.selectionFilters.length>nodes.length) invalid();
+    for (const pair of value.selectionFilters) {
+      if (!Array.isArray(pair) || pair.length!==2 || !Array.isArray(pair[1])) invalid();
+      validateClassFilter(pair[0]);
+      for (const id of pair[1]) {
+        const root=decode(id);
+        if (!root || selectionFilters.has(root)) invalid();
+        selectionFilters.set(root,pair[0]);
+      }
+    }
+  }
+  return { selection, invert: value.invert, past, future,
+    ...(selectionFilters.size ? {selectionFilters} : {}) };
 }
 
 export function validateInteraction(value) {
@@ -121,6 +159,25 @@ export function validateInteraction(value) {
 }
 
 export function interactionHistoryReducer(state, action) {
+  let next = reduceInteraction(state, action);
+  if (next === state) return state;
+  if (action.type === 'select' && next.selection && next.selection !== state.selection)
+    next = restrictSelection(next, state.selectionFilters?.get(state.selection));
+  // A new branch drops the redo stack. Keep all reachable selection roots,
+  // including those from older edits that can still be undone.
+  if (state.future?.length && !next.future.length && next.selectionFilters &&
+      ['select','invert','commit'].includes(action.type)) {
+    const roots = new Set([next.selection]);
+    for (const event of next.past) {
+      roots.add(event.before);
+      roots.add(event.after);
+    }
+    next.selectionFilters = new Map([...next.selectionFilters].filter(([root]) => roots.has(root)));
+  }
+  return next;
+}
+
+function reduceInteraction(state, action) {
   if (action.type === "jump") {
     const prefix =
       state.cursor - state.past.filter((e) => e.kind === "edit").length;
@@ -199,7 +256,7 @@ export function interactionHistoryReducer(state, action) {
     if (selection === state.selection && invert === state.invert) return state;
     return {
       ...state,
-      operations: state.operations.slice(0, state.cursor),
+      operations: state.operations.length === state.cursor ? state.operations : state.operations.slice(0, state.cursor),
       selection,
       invert,
       past: [

@@ -5,7 +5,7 @@ import { api } from '../api.js';
 import {batchParameters} from '../../shared/batch-export.mjs';
 import {thinningParameters} from '../../shared/point-thinning.mjs';
 
-export function ExportPointCloudDialog({ dataset, snapshot, selection, invert, onStarted, onError, t }) {
+export function ExportPointCloudDialog({ dataset, snapshot, selection, excludedClasses, invert, onStarted, onError, t }) {
   const [file, setFile] = useState('');
   const [busy, setBusy] = useState(false);
   const initial=snapshot(),[range,setRange]=useState(initial.workspace?.section?'section':initial.workspace?.region?'region':'all');
@@ -30,7 +30,7 @@ export function ExportPointCloudDialog({ dataset, snapshot, selection, invert, o
       const state = snapshot();
       const query=range==='all'?null:{version:1,...activePointScope(state.workspace),
         selection:range==='section'?{kind:'section',version:1,section:state.workspace.section}:range==='selection'?selection:null,
-        invert:range==='selection'?invert:false,hiddenClasses:excludeHidden?state.workspace.renderStyle?.hiddenClasses||[]:[]};
+        invert:range==='selection'?invert:false,hiddenClasses:range==='selection'?excludedClasses||[]:excludeHidden?state.workspace.renderStyle?.hiddenClasses||[]:[]};
       if(groupBy==='sections'&&query)delete query.rangeSelection;
       const job = await api(`/datasets/${dataset.id}/${batch?'batch-export':'export'}`, {
         sourceRevision: dataset.revision, operations: state.operations, cursor: state.cursor, file: file.trim(),
@@ -45,7 +45,7 @@ export function ExportPointCloudDialog({ dataset, snapshot, selection, invert, o
     <p>{t('将当前已应用的分类和删除结果写入全量新点云，包含尚未保存的编辑，不包含已撤销操作。')}</p>
     <label>{t('输出分组')}<select aria-label={t('输出分组')} value={groupBy} disabled={busy} onChange={e=>{setGroupBy(e.target.value);if(e.target.value==='sections'&&range==='section')setRange('all');}}><option value="single">{t('单文件')}</option><option value="classification">{t('按类别')}</option>{initial.workspace?.section&&<option value="sections">{t('批量剖面切片')}</option>}</select></label>
     <label>{t('导出范围')}<select aria-label={t('导出范围')} value={range} onChange={e=>setRange(e.target.value)}><option value="all">{t('当前数据视图选中的点云（全部有效点）')}</option>{initial.workspace?.region&&<option value="region">{t('当前局部区域')}</option>}{initial.workspace?.section&&groupBy!=='sections'&&<option value="section">{t('当前剖面')}</option>}{selection&&<option value="selection">{t('当前选区')}</option>}</select></label>
-    {range!=='all'&&<label><input type="checkbox" checked={excludeHidden} onChange={e=>setExcludeHidden(e.target.checked)}/>{t('排除隐藏类别')}</label>}
+    {range==='selection'?<span>{t('已排除 {0} 类',{0:excludedClasses?.length||0})}</span>:range!=='all'&&<label><input type="checkbox" checked={excludeHidden} onChange={e=>setExcludeHidden(e.target.checked)}/>{t('排除隐藏类别')}</label>}
     {batch&&<><label>{t('输出格式')}<select aria-label={t('输出格式')} value={format} onChange={e=>setFormat(e.target.value)}><option value="las">LAS</option><option value="laz">LAZ</option><option value="csv">CSV</option></select></label><label>{t('文件名前缀')}<input aria-label={t('文件名前缀')} value={prefix} onChange={e=>setPrefix(e.target.value)}/></label></>}
     {groupBy==='sections'&&<><p>{t('位移、步长和带宽使用剖面参考平面的 s/t 单位。批次沿原始画线垂线移动，不限于当前切片。')}</p>{[['start','起始位移'],['end','结束位移'],['step','切片步长'],['width','切片带宽']].map(([key,label])=><label key={key}>{t(label)}<input aria-label={t(label)} type="number" value={slices[key]} step="0.1" onChange={e=>setSlices(old=>({...old,[key]:Number(e.target.value)}))}/></label>)}{plan&&<p>{t('预计 {0} 片；重叠：{1}',{0:plan.count,1:plan.overlap?t('是'):t('否')})}</p>}</>}
     <label>{t('导出抽稀')}<select aria-label={t('导出抽稀')} value={thinning.method} disabled={busy} onChange={e=>setThinning(old=>({...old,method:e.target.value}))}><option value="none">{t('不抽稀')}</option><option value="random">{t('可复现比例抽稀')}</option><option value="voxel">{t('全局体素抽稀')}</option></select></label>

@@ -54,6 +54,12 @@ const standard = {
   })),
 };
 export const lasLabelSet = () => structuredClone(standard);
+export function localizeClass(c, locale) {
+  const original = standard.classes.find(row=>row.id===c.id);
+  if (locale!=='zh-CN' || !original || original.name!==c.name || !c.aliases?.includes(original.aliases[0])) return c;
+  const name=original.aliases[0];
+  return {...c,name,aliases:[c.name,...c.aliases.filter(alias=>alias!==name)]};
+}
 const canonical = (value) =>
   JSON.stringify(value, (_, v) =>
     v && typeof v === "object" && !Array.isArray(v)

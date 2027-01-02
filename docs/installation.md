@@ -6,8 +6,8 @@ Use 64-bit Windows, a writable local folder and the [Microsoft Edge WebView2 Run
 2. Open PowerShell in the download folder. Compare the hash printed by the first command to the first field of the second command, ignoring letter case:
 
    ```powershell
-   Get-FileHash .\SceneLoom-Studio-0.1.2-win-x64.zip -Algorithm SHA256
-   Get-Content .\SceneLoom-Studio-0.1.2-win-x64.zip.sha256
+   Get-FileHash .\SceneLoom-Studio-0.1.3-win-x64.zip -Algorithm SHA256
+   Get-Content .\SceneLoom-Studio-0.1.3-win-x64.zip.sha256
    ```
 
 3. If the hashes match, extract all files into a new folder. Run `SceneLoom.exe` with its companion folders in place.
@@ -18,3 +18,4 @@ Use 64-bit Windows, a writable local folder and the [Microsoft Edge WebView2 Run
 - If the local service fails to start, check that `runtime/node.exe` and `app/server/index.mjs` were extracted, then inspect `data/logs/backend.stderr.log`. Fix the issue and choose **Retry**.
 - For read-only source drives, set a writable data directory in Settings before converting LAS/LAZ.
 - To update, save each project, close the app and back up project folders, external datasets and the app's `data` directory. Extract the new release into a fresh folder and reopen your projects. Recent items alone are not backups.
+- v0.1.3 keeps the previous project database format. Older releases ignore the class exclusions attached to pending selections. Before switching back, apply or discard the selection and save. If undo restores a selection in the older app, discard it and select again before editing.
